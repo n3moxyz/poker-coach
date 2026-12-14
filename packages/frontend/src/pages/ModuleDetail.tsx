@@ -38,7 +38,7 @@ export default function ModuleDetail() {
   const rawAccuracy = progress.totalAnswers > 0
     ? (progress.correctAnswers / progress.totalAnswers) * 100
     : 0;
-  const isMastered = rawAccuracy >= 80;
+  const isMastered = progress.status === 'MASTERED';
 
   return (
     <div className="md:ml-64 pb-20 md:pb-6">
@@ -54,11 +54,11 @@ export default function ModuleDetail() {
       {/* Header */}
       <div className={cn('card felt-bg mb-6', isMastered && 'border-gold/30')}>
         <div className="flex items-start gap-4">
-          <div className="w-16 h-16 rounded-xl bg-background/30 flex items-center justify-center text-4xl">
+          <div className="hidden sm:flex w-16 h-16 rounded-xl bg-background/30 items-center justify-center text-4xl">
             {module.iconEmoji}
           </div>
           <div className="flex-1">
-            <div className="flex items-center gap-2 mb-1">
+            <div className="flex flex-wrap items-center gap-2 mb-1">
               <h1 className="text-2xl font-bold text-white">{module.name}</h1>
               <span
                 className={cn(
@@ -71,7 +71,7 @@ export default function ModuleDetail() {
               </span>
             </div>
             <p className="text-muted-foreground mb-4">{module.description}</p>
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className={getStatusColor(progress.status)}>
                 {getStatusLabel(progress.status)}
               </span>
@@ -147,10 +147,7 @@ export default function ModuleDetail() {
         </div>
         {!isMastered && (
           <p className="text-xs text-muted-foreground mt-2">
-            {rawAccuracy >= 70
-              ? `Almost there! Need 80% accuracy to master (currently ${Math.round(rawAccuracy)}%).`
-              : `Keep practicing! Need 80% accuracy to master (currently ${Math.round(rawAccuracy)}%).`
-            }
+            Complete with 70% accuracy over 10 answers. Master with 80% over 20.
           </p>
         )}
         {isMastered && (

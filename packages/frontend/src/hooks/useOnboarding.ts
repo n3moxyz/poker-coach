@@ -9,7 +9,7 @@ interface OnboardingState {
 function getOnboardingState(): OnboardingState {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
-    return stored ? JSON.parse(stored) : { firstHandTooltips: false };
+    return { firstHandTooltips: !!stored && JSON.parse(stored)?.firstHandTooltips === true };
   } catch {
     return { firstHandTooltips: false };
   }
@@ -18,7 +18,7 @@ function getOnboardingState(): OnboardingState {
 function markComplete(key: keyof OnboardingState) {
   const state = getOnboardingState();
   state[key] = true;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* In-memory dismissal still works. */ }
 }
 
 export function useFirstHandTooltips() {

@@ -1,0 +1,12 @@
+# Changelog
+
+## 1.1.0 · 15 December 2026
+
+- Add a disposable local demo with a synthetic player and free coaching.
+- Upgrade React Router to v7 and test deep links, browser history and fallback navigation.
+- Fix placement, hand comparisons, straight flush scoring, XP and progress display.
+- Require 10 answers at 70% for completion and 20 at 80% for mastery. Keep earned milestones on retakes.
+- Restore saved drills for 24 hours. Protect answer and hand retries from duplicate rewards.
+- Improve narrow-screen tables, controls, hand history and replay.
+- Preserve existing question IDs when seeding. Correct legacy Hand Rankings question 23 on read.
+- Report the package version in page metadata and API health. No new database migration is required.

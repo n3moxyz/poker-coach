@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import {
   SignedIn,
@@ -7,7 +7,8 @@ import {
   useAuth,
   useUser,
 } from '@clerk/clerk-react';
-import { useSyncUser, usePlacementTestStatus } from '@/hooks/useApi';
+import { useSyncUser } from '@/hooks/useApi';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import AppShell from '@/components/AppShell';
 import Dashboard from '@/pages/Dashboard';
 import ModuleList from '@/pages/ModuleList';
@@ -26,51 +27,27 @@ function AuthenticatedApp() {
   const { user } = useUser();
   const location = useLocation();
   const syncUser = useSyncUser();
-  const [needsPlacementTest, setNeedsPlacementTest] = useState<boolean | null>(null);
-  const [syncAttempted, setSyncAttempted] = useState(false);
-  // Fallback query for placement test status - only enabled after sync attempted and didn't set status
-  const placementStatus = usePlacementTestStatus(syncAttempted && needsPlacementTest === null);
-
-  // Sync user on sign-in and check placement test status
+  const started = useRef(false);
   useEffect(() => {
-    const doSync = async () => {
-      // Wait for Clerk to be fully loaded before syncing
-      if (isLoaded && isSignedIn && user && !syncAttempted && !syncUser.isPending) {
-        setSyncAttempted(true);
-        try {
-          const result = await syncUser.mutateAsync();
-          console.log('Sync result:', result);
-          setNeedsPlacementTest(result.needsPlacementTest);
-        } catch (error) {
-          console.error('Sync failed:', error);
-          // Don't set needsPlacementTest here - let the status query handle it
-        }
-      }
-    };
-    doSync();
-  }, [isLoaded, isSignedIn, user?.id, syncAttempted, syncUser.isPending]);
-
-  // If sync failed but status query succeeded, use that
-  useEffect(() => {
-    if (syncAttempted && needsPlacementTest === null && placementStatus.data) {
-      setNeedsPlacementTest(placementStatus.data.needsPlacementTest);
+    if (isLoaded && isSignedIn && user && !started.current) {
+      started.current = true;
+      syncUser.mutate();
     }
-  }, [syncAttempted, needsPlacementTest, placementStatus.data]);
+  }, [isLoaded, isSignedIn, user, syncUser.mutate]);
 
-  // Show loading while Clerk loads, syncing, or fetching status
-  const isLoading = !isLoaded || !syncAttempted || syncUser.isPending ||
-    (needsPlacementTest === null && placementStatus.isLoading);
-
-  if (isLoading) {
+  if (syncUser.isError) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="animate-pulse text-gold text-xl">Loading...</div>
-      </div>
+      <main className="min-h-screen grid place-content-center text-center px-5">
+        <h1 className="font-display text-2xl mb-3">We couldn’t load your progress</h1>
+        <p className="text-muted-foreground mb-5">Check your connection and try again.</p>
+        <button className="btn-primary" onClick={() => syncUser.mutate()}>Retry</button>
+      </main>
     );
   }
-
-  // If we still don't know after all queries, default to needing test (new user)
-  const shouldShowPlacementTest = needsPlacementTest ?? true;
+  if (!syncUser.data) {
+    return <div role="status" className="min-h-screen grid place-content-center text-gold">Loading your progress…</div>;
+  }
+  const shouldShowPlacementTest = syncUser.data.needsPlacementTest;
 
   // Redirect to placement test if needed (unless already there)
   if (shouldShowPlacementTest && location.pathname !== '/placement-test') {
@@ -92,7 +69,7 @@ function AuthenticatedApp() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/modules" element={<ModuleList />} />
         <Route path="/modules/:slug" element={<ModuleDetail />} />
-        <Route path="/practice/:slug" element={<Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin" /></div>}><PracticeSession /></Suspense>} />
+        <Route path="/practice/:slug" element={<Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin" /></div>}><PracticeSession key={location.key} /></Suspense>} />
         <Route path="/achievements" element={<Achievements />} />
         <Route path="/play" element={<Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin" /></div>}><PlayVsAI /></Suspense>} />
         <Route path="/play/history" element={<GameHistory />} />
@@ -152,14 +129,22 @@ function SignInPage() {
   );
 }
 
+function PlayerSession() {
+  const [client] = React.useState(() => new QueryClient({
+    defaultOptions: { queries: { staleTime: 300000, retry: 1 } },
+  }));
+  return <QueryClientProvider client={client}><AuthenticatedApp /></QueryClientProvider>;
+}
+
 export default function App() {
+  const { userId } = useAuth();
   return (
     <>
       <SignedOut>
         <SignInPage />
       </SignedOut>
       <SignedIn>
-        <AuthenticatedApp />
+        <PlayerSession key={userId} />
       </SignedIn>
     </>
   );

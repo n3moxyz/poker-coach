@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { updateUserXp } from '../services/xpService.js';
-import { updateStreak } from '../services/streakService.js';
+import { getStreak, updateStreak } from '../services/streakService.js';
 import { checkAndAwardAchievements } from '../services/achievementService.js';
 import { ensureUserExists } from '../services/userService.js';
 import {
@@ -41,59 +42,32 @@ router.post('/complete-hand', requireAuth, async (req: Request, res: Response) =
 
     await ensureUserExists(userId);
 
-    // Check if first game activity today (for daily bonus)
-    const [playedToday, streakUpdate] = await Promise.all([
-      hasPlayedToday(prisma, userId),
-      updateStreak(prisma, userId),
-    ]);
-
-    const isFirstToday = !playedToday;
-
-    // Calculate XP
-    const xpResult = calculateGameXp(
-      difficulty,
-      overallGrade || 'C',
-      isFirstToday,
-      streakUpdate.currentStreak
-    );
-
-    // Save hand + update XP in parallel
-    const [hand, xpUpdate] = await Promise.all([
-      prisma.pokerHand.create({
+    const id = typeof handHistory.id === 'string'
+      ? createHash('sha256').update(JSON.stringify([userId, handHistory.id])).digest('hex')
+      : undefined;
+    const response = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      const previous = id ? await tx.pokerHand.findUnique({ where: { id } }) : null;
+      const streak = previous ? await getStreak(tx, userId) : await updateStreak(tx, userId);
+      const xp = calculateGameXp(difficulty, overallGrade || 'C', !await hasPlayedToday(tx, userId), streak.currentStreak);
+      if (previous) xp.breakdown.daily = Math.max(0, previous.xpEarned - (xp.xp - xp.breakdown.daily));
+      const hand = previous ?? await tx.pokerHand.create({
         data: {
-          userId,
-          playerCount,
-          difficulty,
-          smallBlind: smallBlind || 1,
-          bigBlind: bigBlind || 2,
-          handHistory,
-          result,
-          chipsDelta: chipsDelta || 0,
-          xpEarned: xpResult.xp,
-          overallGrade: overallGrade || null,
-          duration: duration || null,
+          id, userId, playerCount, difficulty, smallBlind: smallBlind || 1, bigBlind: bigBlind || 2,
+          handHistory, result, chipsDelta: chipsDelta || 0, xpEarned: xp.xp,
+          overallGrade: overallGrade || null, duration: duration || null,
         },
-      }),
-      updateUserXp(prisma, userId, xpResult.xp),
-    ]);
-
-    // Check achievements in background
-    checkAndAwardAchievements(prisma, userId).catch((err) =>
-      console.error('Failed to check achievements:', err)
-    );
-
-    res.json({
-      handId: hand.id,
-      xpEarned: xpResult.xp,
-      breakdown: xpResult.breakdown,
-      streak: {
-        current: streakUpdate.currentStreak,
-        freezeUsed: streakUpdate.freezeUsed,
-        newFreezeEarned: streakUpdate.newFreezeEarned,
-      },
-      levelUp: xpUpdate.leveledUp ? { newLevel: xpUpdate.level } : null,
-      achievements: [], // Processed in background
+      });
+      const xpUpdate = previous ? null : await updateUserXp(tx, userId, hand.xpEarned);
+      const achievements = previous ? [] : await checkAndAwardAchievements(tx, userId);
+      return {
+        handId: hand.id, xpEarned: hand.xpEarned, breakdown: xp.breakdown,
+        streak: { current: streak.currentStreak, freezeUsed: 'freezeUsed' in streak && streak.freezeUsed, newFreezeEarned: 'newFreezeEarned' in streak && streak.newFreezeEarned },
+        levelUp: xpUpdate?.leveledUp ? { newLevel: xpUpdate.level } : null,
+        achievements,
+      };
     });
+    res.json(response);
   } catch (error) {
     console.error('Error completing hand:', error);
     res.status(500).json({ error: 'Failed to complete hand' });

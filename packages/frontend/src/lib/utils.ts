@@ -97,7 +97,7 @@ export function getXpForLevel(level: number): number {
 
 // Get level progress percentage
 export function getLevelProgress(totalXp: number, level: number): number {
-  const currentLevelXp = getXpForLevel(level);
+  const currentLevelXp = level === 1 ? 0 : getXpForLevel(level);
   const nextLevelXp = getXpForLevel(level + 1);
   const progress = ((totalXp - currentLevelXp) / (nextLevelXp - currentLevelXp)) * 100;
   return Math.max(0, Math.min(100, progress));

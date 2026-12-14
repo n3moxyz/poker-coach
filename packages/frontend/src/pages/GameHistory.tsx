@@ -43,9 +43,9 @@ const DIFFICULTY_LABELS: Record<string, { label: string; color: string }> = {
 
 export default function GameHistory() {
   const [offset, setOffset] = useState(0);
-  const { data, isLoading } = useGameHistory(PAGE_SIZE, offset);
+  const { data, isLoading, isError, refetch } = useGameHistory(PAGE_SIZE, offset);
   const [replayHandId, setReplayHandId] = useState<string | null>(null);
-  const { data: handDetail } = useHandDetail(replayHandId);
+  const { data: handDetail, isError: replayError, refetch: retryReplay } = useHandDetail(replayHandId);
   const { data: placementResults } = usePlacementTestResults();
   const resetPlacementTest = useResetPlacementTest();
   const [showPlacementDetails, setShowPlacementDetails] = useState(false);
@@ -96,8 +96,13 @@ export default function GameHistory() {
         </div>
       )}
 
+      {(isError || replayError) && <p role="alert" className="card">
+        We couldn’t load {isError ? 'hand history' : 'this replay'}.
+        <button className="btn-secondary ml-3" onClick={() => isError ? refetch() : retryReplay()}>Retry</button>
+      </p>}
+      {resetPlacementTest.isError && <p role="alert">We couldn’t restart the test. Try again.</p>}
       {/* Empty state */}
-      {!isLoading && hands.length === 0 && (
+      {!isLoading && !isError && hands.length === 0 && (
         <div className="card text-center py-12">
           <History className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
           <h2 className="text-lg font-semibold text-white mb-2">Every legend starts somewhere</h2>
@@ -184,6 +189,17 @@ function PlacementTestSection({
   onCancelReset,
   isResetting,
 }: PlacementTestSectionProps) {
+  if (!placementResults.totalQuestions) {
+    return (
+      <div className="card space-y-3">
+        <h2 className="font-semibold">Placement test skipped</h2>
+        <button className="btn-secondary w-full" onClick={onReset} disabled={isResetting}>
+          {confirmReset ? 'Confirm and keep progress' : 'Take placement test'}
+        </button>
+        {confirmReset && <button className="btn-ghost w-full" onClick={onCancelReset}>Cancel</button>}
+      </div>
+    );
+  }
   return (
     <div className="card">
       <div className="flex items-center justify-between mb-3">
@@ -206,7 +222,7 @@ function PlacementTestSection({
       </div>
 
       {/* Summary */}
-      <div className="grid grid-cols-3 gap-3 mb-3">
+      <div className="grid sm:grid-cols-3 gap-3 mb-3">
         <div className="text-center p-2 rounded-lg bg-background-tertiary">
           <div className="text-xl font-bold text-green-400">
             {placementResults.score}/{placementResults.totalQuestions}
@@ -358,14 +374,14 @@ function PlacementTestSection({
 function HandRow({ hand, onReplay }: { hand: GameHistoryEntry; onReplay: () => void }) {
   const resultStyle = RESULT_STYLES[hand.result] || RESULT_STYLES.FOLDED;
   const gradeStyle = hand.overallGrade ? GRADE_STYLES[hand.overallGrade] || '' : '';
-  const diff = DIFFICULTY_LABELS[hand.difficulty] || { label: hand.difficulty, color: 'text-gray-400' };
+  const diff = DIFFICULTY_LABELS[hand.difficulty.toLowerCase()] || { label: hand.difficulty, color: 'text-gray-400' };
 
   const date = new Date(hand.createdAt);
   const dateStr = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   const timeStr = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
   return (
-    <div className="card grid grid-cols-[60px_55px_52px_28px_1fr_60px_36px] items-center gap-3">
+    <div className="card grid grid-cols-[1fr_1fr_1fr_44px] lg:grid-cols-[60px_55px_72px_30px_1fr_60px_44px] items-center gap-2">
       {/* Date */}
       <div className="text-center">
         <div className="text-sm text-white">{dateStr}</div>
@@ -410,7 +426,8 @@ function HandRow({ hand, onReplay }: { hand: GameHistoryEntry; onReplay: () => v
       {/* Replay button */}
       <button
         onClick={onReplay}
-        className="p-2 rounded-lg hover:bg-gold/10 text-muted-foreground hover:text-gold transition-colors"
+        aria-label="Replay hand"
+        className="row-start-1 row-span-2 col-start-4 lg:row-auto lg:col-auto p-3 rounded-lg hover:bg-gold/10 text-muted-foreground hover:text-gold transition-colors"
         title="Replay hand"
       >
         <PlayCircle className="w-5 h-5" />

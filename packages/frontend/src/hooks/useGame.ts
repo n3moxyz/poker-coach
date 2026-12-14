@@ -24,6 +24,7 @@ export function useCompleteHand() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['progress'] });
       queryClient.invalidateQueries({ queryKey: ['stats'] });
+      queryClient.invalidateQueries({ queryKey: ['modules'] });
       queryClient.invalidateQueries({ queryKey: ['gameHistory'] });
       queryClient.invalidateQueries({ queryKey: ['gameStats'] });
       queryClient.invalidateQueries({ queryKey: ['achievements'] });

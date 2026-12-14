@@ -1,3 +1,4 @@
+import { getLevelFromXp } from './xpService.js';
 import { PrismaClient } from '@prisma/client';
 
 // Score to starting level mapping (updated for 10-module curriculum)
@@ -81,7 +82,7 @@ export async function applyPlacementResults(
   });
 
   // Use transaction with extended timeout for consistency
-  await prisma.$transaction(
+  const grant = await prisma.$transaction(
     async (tx) => {
       // Update user with placement test results
       await tx.user.update({
@@ -92,22 +93,18 @@ export async function applyPlacementResults(
         },
       });
 
-      // Update or create user stats with starting XP
-      await tx.userStats.upsert({
-        where: { userId },
-        create: {
-          userId,
-          totalXp: placement.xp,
-          level: 1,
-        },
-        update: {
-          totalXp: placement.xp,
-        },
+      // Retaking sets a floor, never a deduction or a repeat grant.
+      const stats = await tx.userStats.upsert({
+        where: { userId }, create: { userId }, update: {},
       });
+      const totalXp = Math.max(stats.totalXp, placement.xp);
+      await tx.userStats.update({
+        where: { userId }, data: { totalXp, level: getLevelFromXp(totalXp) },
+      });
+      const unlocked = modules.filter(m => m.unlockRequirement <= totalXp);
 
       // Unlock modules based on placement (batch with Promise.all)
-      const moduleUnlockPromises = modules
-        .slice(0, placement.modulesUnlocked)
+      const moduleUnlockPromises = unlocked
         .map((module) =>
           tx.userProgress.upsert({
             where: {
@@ -118,9 +115,7 @@ export async function applyPlacementResults(
               moduleId: module.id,
               status: 'UNLOCKED',
             },
-            update: {
-              status: 'UNLOCKED',
-            },
+            update: {},
           })
         );
       await Promise.all(moduleUnlockPromises);
@@ -135,6 +130,7 @@ export async function applyPlacementResults(
           xpEarned: 0, // No XP for placement test answers
         })),
       });
+      return { xpGranted: totalXp - stats.totalXp, modulesUnlocked: unlocked.length };
     },
     {
       maxWait: 10000, // 10 seconds max wait to acquire connection
@@ -146,8 +142,7 @@ export async function applyPlacementResults(
     score,
     totalQuestions: answers.length,
     level: placement.level,
-    xpGranted: placement.xp,
-    modulesUnlocked: placement.modulesUnlocked,
+    ...grant,
   };
 }
 
@@ -283,7 +278,7 @@ export async function getPlacementTestResults(
     score,
     totalQuestions: answers.length,
     level: placement.level,
-    completedAt: user.updatedAt,
+    completedAt: answers[0]?.createdAt ?? user.updatedAt,
     answers: answers.map((a) => {
       const content = a.question.content as Record<string, unknown> | undefined;
       return {

@@ -339,18 +339,18 @@ export const handRankingsQuestions = [
 
   // --- HARD HAND_COMPARE (8) ---
 
-  // Q23: Ace-high Flush vs King-high Flush (existing)
+  // Q23: Ace-high Flush vs King-high Straight Flush
   {
     type: 'HAND_COMPARE',
     difficulty: 3,
     content: {
       hand1: { cards: ['Ah', 'Kh', 'Qh', 'Jh', '2h'], name: 'Ace-high Flush' },
-      hand2: { cards: ['Kd', 'Qd', 'Jd', '10d', '9d'], name: 'King-high Flush' },
+      hand2: { cards: ['Kd', 'Qd', 'Jd', '10d', '9d'], name: 'King-high Straight Flush' },
       question: 'Which hand wins?',
     },
-    correctAnswer: 'hand1',
+    correctAnswer: 'hand2',
     explanation:
-      'When comparing Flushes, the highest card determines the winner. Ace-high beats King-high, even though the King-high Flush has stronger lower cards.',
+      'The diamonds run from Nine through King in the same suit. That makes a straight flush, which beats the Ace-high flush.',
     xpValue: 20,
   },
 
@@ -425,7 +425,7 @@ export const handRankingsQuestions = [
     },
     correctAnswer: 'hand1',
     explanation:
-      'Both have Aces as the top pair, so the second pair decides. Tens beat Sixes. The King kicker on hand2 is irrelevant because the second pair already broke the tie.',
+      'Both have Aces as the top pair, so the second pair decides. Tens beat Sixes. The King kicker is irrelevant because the second pair already broke the tie.',
     xpValue: 20,
   },
 
@@ -440,7 +440,7 @@ export const handRankingsQuestions = [
     },
     correctAnswer: 'hand1',
     explanation:
-      'Both have Ace-King high. The third card breaks the tie: Queen beats Jack. Even though hand2 has stronger fourth and fifth cards, the comparison stops as soon as one card is higher.',
+      'Both have Ace-King high. The third card breaks the tie: Queen beats Jack. Even though the losing hand has stronger fourth and fifth cards, the comparison stops as soon as one card is higher.',
     xpValue: 20,
   },
 

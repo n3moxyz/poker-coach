@@ -171,7 +171,7 @@ export default function GameSetup({ config, onUpdateConfig, onStart }: GameSetup
                     : 'border-border bg-background-tertiary hover:border-border-light'
                 )}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-col items-start sm:flex-row sm:items-center justify-between gap-2">
                   <span className={cn('font-medium text-sm', isSelected ? 'text-gold' : 'text-white')}>
                     {spot.name}
                   </span>
@@ -518,6 +518,7 @@ export default function GameSetup({ config, onUpdateConfig, onStart }: GameSetup
             if (isTournament && config.playerCount < 3) {
               handleManualConfig({ playerCount: 3 });
             }
+            window.scrollTo({ top: 0, behavior: "instant" });
             onStart();
           }}
           className={cn(

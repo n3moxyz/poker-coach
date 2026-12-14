@@ -30,9 +30,16 @@ export default function Dashboard() {
     return <DashboardSkeleton />;
   }
 
-  const activeModule = modulesData?.modules.find(
+  if (!progress || !modulesData) {
+    return <div role="alert" className="md:ml-64 card text-center">
+      <p>We couldn’t load your progress.</p>
+      <button className="btn-primary mt-4" onClick={() => window.location.reload()}>Retry</button>
+    </div>;
+  }
+
+  const activeModule = modulesData.modules.find(
     (m) => m.status === 'IN_PROGRESS' || m.status === 'UNLOCKED'
-  );
+  ) ?? modulesData.modules.find(m => m.status === 'COMPLETED') ?? modulesData.modules.find(m => m.isUnlocked);
 
   const level = progress?.stats.level || 1;
   const levelTitle = getLevelTitle(level);
@@ -55,7 +62,7 @@ export default function Dashboard() {
           </h1>
         </div>
         <div className="flex items-center gap-4">
-          {progress?.streak.current && progress.streak.current > 0 && (
+          {progress.streak.current > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-orange-500/15 border border-orange-500/25">
               <Flame className="w-4 h-4 text-orange-400 animate-fire" />
               <span className="text-sm font-semibold text-orange-400">
@@ -133,7 +140,7 @@ interface HeroCourseCardProps {
 const HeroCourseCard = memo(function HeroCourseCard({
   activeModule,
 }: HeroCourseCardProps) {
-  if (!activeModule) {
+  if (!activeModule || (activeModule.slug === "hand-rankings" && !activeModule.progress?.totalAnswers)) {
     return (
       <div className="card h-full p-0 overflow-hidden">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4">
@@ -148,7 +155,7 @@ const HeroCourseCard = memo(function HeroCourseCard({
                 Start with Hand Rankings — the foundation of every poker hand.
               </p>
             </div>
-            <Link to="/modules" className="btn-secondary mt-4 w-full text-center">
+            <Link to="/modules/hand-rankings" className="btn-secondary mt-4 w-full text-center">
               Start Hand Rankings
             </Link>
           </div>
@@ -185,7 +192,7 @@ const HeroCourseCard = memo(function HeroCourseCard({
             Current Course
           </p>
           <span className="text-xs font-semibold text-emerald-400">
-            {Math.round(mastery)}% Complete
+            {Math.round(mastery)}% accuracy
           </span>
         </div>
         <h2 className="text-2xl sm:text-3xl font-display font-bold text-white mb-1">
@@ -213,7 +220,7 @@ const HeroCourseCard = memo(function HeroCourseCard({
         to={`/modules/${activeModule.slug}`}
         className="btn-primary text-center w-full sm:w-auto sm:self-start"
       >
-        Continue {activeModule.name}
+        {answered ? 'Continue' : 'Start'} {activeModule.name}
       </Link>
     </div>
   );

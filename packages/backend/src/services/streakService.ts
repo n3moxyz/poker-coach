@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 const MAX_STREAK_FREEZES = 3;
 const STREAK_FREEZE_INTERVAL = 7; // Earn a freeze every 7 days
@@ -30,7 +30,7 @@ interface StreakUpdate {
 }
 
 export async function updateStreak(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<StreakUpdate> {
   const now = new Date();
@@ -67,7 +67,7 @@ export async function updateStreak(
   const lastActivity = new Date(streak.lastActivityDate);
 
   // Already active today - no change
-  if (isSameDay(lastActivity, today)) {
+  if (streak.currentStreak > 0 && isSameDay(lastActivity, today)) {
     return {
       currentStreak: streak.currentStreak,
       longestStreak: streak.longestStreak,
@@ -88,9 +88,8 @@ export async function updateStreak(
     newStreak = streak.currentStreak + 1;
   } else {
     // Missed day(s)
-    const daysMissed = Math.floor(
-      (today.getTime() - lastActivity.getTime()) / (1000 * 60 * 60 * 24)
-    );
+    lastActivity.setHours(0, 0, 0, 0);
+    const daysMissed = Math.round((today.getTime() - lastActivity.getTime()) / 86400000);
 
     if (daysMissed === 2 && streak.streakFreezes > 0) {
       // Missed exactly one day and have a freeze
@@ -143,7 +142,7 @@ export async function updateStreak(
 }
 
 export async function getStreak(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<{
   currentStreak: number;
@@ -172,6 +171,6 @@ export async function getStreak(
     currentStreak: streak.currentStreak,
     longestStreak: streak.longestStreak,
     streakFreezes: streak.streakFreezes,
-    isActiveToday: isSameDay(lastActivity, today),
+    isActiveToday: streak.currentStreak > 0 && isSameDay(lastActivity, today),
   };
 }

@@ -59,6 +59,7 @@ export default function PlacementTest() {
   const currentAnswer = currentQuestion ? answersMap[currentQuestion.id] : null;
 
   const handleStartTest = useCallback(() => {
+    setSubmitError(false);
     setPhase('testing');
   }, []);
 
@@ -66,10 +67,10 @@ export default function PlacementTest() {
     // Set phase to results BEFORE mutation to prevent redirect race condition
     setPhase('results');
     try {
-      const response = await skipTest.mutateAsync();
-      setResult(response.result);
+      await skipTest.mutateAsync();
+      window.location.replace('/');
     } catch (error) {
-      console.error('Failed to skip placement test:', error);
+      setSubmitError(true);
       // Revert phase on error
       setPhase('welcome');
     }
@@ -79,6 +80,7 @@ export default function PlacementTest() {
   const handleSelectAnswer = useCallback(async (answer: string) => {
     if (!currentQuestion || isSubmitting) return;
 
+    setIsSubmitting(true);
     // Store the answer in both state (for UI) and ref (for synchronous access)
     answersRef.current[currentQuestion.id] = answer;
     setAnswersMap((prev) => ({
@@ -91,7 +93,6 @@ export default function PlacementTest() {
 
     if (currentIndex >= questions.length - 1) {
       // This is the last question - submit all answers
-      setIsSubmitting(true);
       // Set phase to results BEFORE mutation to prevent redirect race condition
       // (mutation's onSuccess updates statusData before our code continues)
       setPhase('results');
@@ -104,8 +105,7 @@ export default function PlacementTest() {
         const response = await submitTest.mutateAsync(allAnswers);
         setResult(response.result);
         setAnswerFeedback(response.answers);
-      } catch (error) {
-        console.error('Failed to submit placement test:', error);
+      } catch {
         setSubmitError(true);
         // Revert phase on error so user can retry
         setPhase('testing');
@@ -113,6 +113,7 @@ export default function PlacementTest() {
         setIsSubmitting(false);
       }
     } else {
+      setIsSubmitting(false);
       // Move to next question
       setCurrentIndex((prev) => prev + 1);
     }
@@ -198,7 +199,7 @@ export default function PlacementTest() {
             onClick={handleContinue}
             className="btn-primary"
           >
-            Go to Dashboard
+            Try again
             <ArrowRight className="w-5 h-5 ml-2" />
           </button>
         </div>
@@ -212,6 +213,7 @@ export default function PlacementTest() {
         onStart={handleStartTest}
         onSkip={handleSkipTest}
         isSkipping={skipTest.isPending}
+        error={submitError}
         totalQuestions={questions.length}
       />
     );
@@ -234,7 +236,7 @@ export default function PlacementTest() {
             {currentIndex > 0 && (
               <button
                 onClick={handleGoBack}
-                className="p-2 rounded-lg hover:bg-background-secondary transition-colors text-muted-foreground hover:text-white"
+                className="p-3 rounded-lg hover:bg-background-secondary transition-colors text-muted-foreground hover:text-white"
                 disabled={isSubmitting}
                 aria-label="Go to previous question"
               >
@@ -259,7 +261,7 @@ export default function PlacementTest() {
                 disabled={i >= currentIndex || isSubmitting}
                 aria-label={`Question ${i + 1}${i < currentIndex ? (wasSkipped ? ' (skipped)' : ' (answered)') : i === currentIndex ? ' (current)' : ''}`}
                 className={cn(
-                  'flex-1 h-2 rounded-full transition-all',
+                  'flex-1 h-11 rounded-full transition-all [background-clip:content-box] py-[17px]',
                   i < currentIndex
                     ? wasSkipped
                       ? 'bg-yellow-500 cursor-pointer hover:bg-yellow-400'
@@ -284,7 +286,7 @@ export default function PlacementTest() {
         </div>
 
         {/* Loading indicator when submitting */}
-        {isSubmitting && (
+        {isSubmitting && currentIndex === questions.length - 1 && (
           <div className="flex items-center justify-center gap-2 text-gold">
             <Loader2 className="w-5 h-5 animate-spin" />
             <span>Calculating your results...</span>
@@ -306,10 +308,10 @@ export default function PlacementTest() {
                 Retry
               </button>
               <button
-                onClick={handleContinue}
+                onClick={handleSkipTest}
                 className="btn-secondary"
               >
-                Skip to Dashboard
+                Skip placement
               </button>
             </div>
           </div>
@@ -341,6 +343,7 @@ interface WelcomeScreenProps {
   onStart: () => void;
   onSkip: () => void;
   isSkipping: boolean;
+  error: boolean;
   totalQuestions: number;
 }
 
@@ -348,6 +351,7 @@ function WelcomeScreen({
   onStart,
   onSkip,
   isSkipping,
+  error,
   totalQuestions,
 }: WelcomeScreenProps) {
   return (
@@ -378,7 +382,7 @@ function WelcomeScreen({
             <div className="bg-background-tertiary rounded-lg p-3">
               <div className="text-gold font-semibold mb-1">Score High</div>
               <div className="text-muted-foreground">
-                Unlock more modules & earn up to 700 XP
+                Unlock up to 9 modules and start with up to 1,125 XP
               </div>
             </div>
             <div className="bg-background-tertiary rounded-lg p-3">
@@ -390,6 +394,7 @@ function WelcomeScreen({
           </div>
         </div>
 
+        {error && <p role="alert" className="mb-4 text-red-300">We couldn’t save your choice. Try again.</p>}
         <div className="space-y-3">
           <button
             onClick={onStart}
@@ -625,7 +630,7 @@ function ResultsScreen({ result, feedback, questions, onContinue }: ResultsScree
 
                     {/* For hand compare questions, show the cards */}
                     {isHandCompare && hand1 && hand2 && (
-                      <div className="grid grid-cols-2 gap-4 mb-4">
+                      <div className="grid sm:grid-cols-2 gap-4 mb-4">
                         {[
                           { hand: hand1, value: 'hand1' },
                           { hand: hand2, value: 'hand2' },
@@ -780,13 +785,13 @@ const QuestionDisplay = memo(function QuestionDisplay({
           {[
             { hand: hand1, value: 'hand1' },
             { hand: hand2, value: 'hand2' },
-          ].map(({ hand, value }) => (
+          ].map(({ hand, value }, index) => (
             <button
               key={value}
               onClick={() => onSelect(value)}
               disabled={disabled}
               className={cn(
-                'p-4 rounded-xl border-2 transition-all',
+                'p-2 sm:p-4 rounded-xl border-2 transition-all',
                 selectedAnswer === value
                   ? 'border-gold bg-gold/10'
                   : 'border-border hover:border-gold/50',
@@ -794,7 +799,7 @@ const QuestionDisplay = memo(function QuestionDisplay({
               )}
             >
               <div className="text-sm text-muted-foreground mb-2">
-                {hand.name}
+                Hand {index + 1}
               </div>
               <div className="flex justify-center gap-1 flex-wrap">
                 {hand.cards.map((card, i) => (
@@ -813,6 +818,8 @@ const QuestionDisplay = memo(function QuestionDisplay({
   const questionText = content.question as string;
   const situation = content.situation as string | undefined;
   const setup = content.setup as string | undefined;
+  const hand = Array.isArray(content.hand) ? content.hand : (content.hand as { cards?: string[] })?.cards;
+  const board = content.board as string[] | undefined;
 
   return (
     <div>
@@ -829,14 +836,14 @@ const QuestionDisplay = memo(function QuestionDisplay({
 
       <h2 className="text-lg font-semibold text-white mb-6">{questionText}</h2>
 
-      {/* Show hand if present */}
-      {Boolean(content.hand) && (
-        <div className="flex justify-center gap-1 mb-6 flex-wrap">
-          {((content.hand as { cards: string[] }).cards || []).map((card, i) => (
-            <PlayingCard key={i} card={card} size="sm" />
-          ))}
+      {[hand, board].map((cards, index) => cards?.length ? (
+        <div key={index} className="mb-4 text-center">
+          <p className="text-sm text-muted-foreground mb-2">{index ? 'Board' : 'Your hand'}</p>
+          <div className="flex justify-center gap-1">
+            {cards.map(card => <PlayingCard key={card} card={card} size="sm" />)}
+          </div>
         </div>
-      )}
+      ) : null)}
 
       {/* Options */}
       <div className="space-y-3">

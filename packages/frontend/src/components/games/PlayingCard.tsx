@@ -14,7 +14,7 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
   // xs = tiny inline card for timelines/lists
   if (size === 'xs') {
     return (
-      <span
+      <span role="img" aria-label={rank + suitSymbol}
         className={cn(
           'inline-flex items-center justify-center bg-white rounded px-0.5 py-px',
           'font-mono font-bold text-[9px] leading-none select-none flex-shrink-0',
@@ -31,7 +31,7 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
   const sizeClasses = {
     sm: 'w-10 h-14',
     md: 'w-12 h-16',
-    lg: 'w-16 h-22',
+    lg: 'w-16 h-[88px]',
   };
 
   const textSizes = {
@@ -47,7 +47,7 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
   };
 
   return (
-    <div
+    <div role="img" aria-label={rank + suitSymbol}
       className={cn(
         'bg-white rounded-md shadow-card overflow-hidden relative',
         'font-mono font-bold select-none flex-shrink-0',

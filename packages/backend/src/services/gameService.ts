@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { getStreakMultiplier } from './xpService.js';
 
 const GAME_BASE_XP = 15;
@@ -58,7 +58,7 @@ export function calculateGameXp(
 }
 
 export async function hasPlayedToday(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<boolean> {
   const today = new Date();
@@ -75,7 +75,7 @@ export async function hasPlayedToday(
 }
 
 export async function getGameStats(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<{
   handsPlayed: number;
@@ -120,7 +120,7 @@ export async function getGameStats(
 }
 
 export async function getHandById(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string,
   handId: string
 ) {
@@ -144,7 +144,7 @@ export async function getHandById(
 }
 
 export async function getHandHistory(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string,
   limit: number,
   offset: number
