@@ -77,17 +77,17 @@ Streaks are powerful motivators. Miss a day? Your streak resets to zero. But eve
 
 ### Module Status System
 
-Module status is calculated **dynamically** based on your accuracy:
+The server checks cumulative accuracy and preserves earned milestones.
 
 ```
 LOCKED      → Not enough XP to access
 UNLOCKED    → Available, no progress yet
-IN_PROGRESS → Started, but <70% accuracy
-COMPLETED   → ≥70% accuracy (green checkmark)
+IN_PROGRESS → Started without meeting a milestone
+COMPLETED   → ≥70% over 10+ answers (green checkmark)
 MASTERED    → 80%+ over 20+ questions (gold checkmark)
 ```
 
-This means if you're at 65% and get a few more right, your status automatically updates to COMPLETED without needing to "finish" anything specific.
+Skips do not count toward the minimum.
 
 ### Practice Session Features
 
@@ -104,10 +104,10 @@ Achievements add an extra layer of motivation:
 ```
 Rarity Tiers: COMMON → RARE → EPIC → LEGENDARY
 XP Rewards: Each achievement grants bonus XP on unlock
-Conditions: Stored as flexible JSON, checked asynchronously
+Conditions: Stored as flexible JSON, checked inside the write transaction
 ```
 
-The key insight here is that achievement checking happens in the background ("fire-and-forget"). When you submit an answer, the API returns immediately with your XP—the server checks for newly unlocked achievements separately without blocking your experience.
+The server returns the committed XP total after it applies achievement rewards.
 
 Examples of achievements:
 - "First Blood" - Answer your first question correctly
@@ -164,7 +164,7 @@ poker-coach/
     │   ├── .env.example
     │   ├── prisma/
     │   │   ├── schema.prisma   # Database models (11 models incl. PokerHand)
-    │   │   ├── seed.ts         # Smart seeder with threshold guard
+    │   │   ├── seed.ts         # Non-destructive seed
     │   │   └── questions/      # Per-module question files (385 total)
     │   │       ├── hand-rankings.ts, board-reading.ts, hand-flow.ts
     │   │       ├── position.ts, preflop.ts, betting-basics.ts
@@ -534,7 +534,7 @@ The grey-out uses `isCovered()` which checks if the preset's config keys cover a
 
 22. **Extract large seed data into per-module files** - A monolithic `seed.ts` with 400+ questions becomes unreadable and hard to maintain. Splitting into `questions/hand-rankings.ts`, `questions/position.ts`, etc. makes each module's questions independently editable and reviewable. The seed file becomes a thin orchestrator.
 
-23. **Use a threshold guard for idempotent seeding** - When `prisma db seed` runs on every deploy (like in Coolify's start command), you need to avoid wiping and re-creating data unnecessarily. A simple `if (existingQuestions < THRESHOLD)` check lets the seed expand the pool once, then become a no-op on subsequent deploys.
+23. **Seed empty databases only.** Stop on incomplete content. Preserve existing question IDs and answer history.
 
 24. **Inline dependencies for Web Workers** - Web Workers run in a separate context and can't rely on your app's module graph. The `poker.ts` ↔ `handAnalysis.ts` circular import works in the main thread (Vite resolves it at runtime) but breaks in a Worker. Solution: inline the ~120 lines of pure eval logic into `equityEngine.ts` with zero external imports. Duplication is acceptable when it buys you isolation.
 
@@ -576,7 +576,7 @@ The grey-out uses `isCovered()` which checks if the preset's config keys cover a
 - JSON content must be validated before saving
 - Keep explanations beginner-friendly (no jargon)
 - Questions live in `prisma/questions/` (one `.ts` file per module, 35-50 questions each)
-- Seed threshold guard: questions only re-seeded when pool is below 200, preserving user progress on production deploys
+- Use a new local database to verify the full curriculum.
 - Watch for duplicate cards in hand comparison questions (e.g., Ks appearing in both hands)
 
 ### Game Mode
@@ -618,7 +618,7 @@ prisma/questions/
 
 ### Smart Seed Guard
 
-The seed now checks `QUESTION_POOL_THRESHOLD` (200). If the DB already has 200+ questions, it skips re-seeding questions entirely — preserving user answer data and progress. This is critical for production deploys where `prisma db seed` runs on every startup via Coolify's start command.
+The seed checks for 10 modules and at least 395 questions on existing installations. It cannot detect changed answers. Review content corrections separately.
 
 Three cases:
 1. **Fresh DB**: Seeds everything (modules, questions, achievements)
@@ -685,3 +685,17 @@ The lesson: serif on ALL primary headings is fine — it creates consistency. Th
 ---
 
 *Last updated: 2026-04-09 - Full design audit + critique cycle: WCAG AAA contrast, ARIA/focus traps, Zustand selectors, React.lazy, delight micro-interactions (XP pop, card stagger, grade glow), first-hand onboarding tooltips, split hero card, unified poker-native brand voice, GameSetup accordion + sticky CTA, CSS grid alignment for History/Achievements, font-display on all page headings, keyboard shortcut hints, colorblind-safe win/loss icons. Design context in `.impeccable.md`.*
+
+## Local demo and progress recovery
+
+Use [the isolated demo](README.md) for a fresh player. Only the test launcher replaces Clerk. The browser uses real routes, migrations and seeded questions. All chips are virtual.
+
+A sync outage used to redirect new players repeatedly. The app now waits for sync and offers a retry. Practice hides the hand names until feedback. It randomizes sides and keeps the displayed order in the draft. Question 23 now scores the straight flush correctly on a fresh seed.
+
+Saving a response used to leave rewards out of sync with the dashboard. See [practice recovery](docs/solutions/practice-recovery.md) for transaction and retry behavior. Placement retakes can raise the starting XP floor. They preserve practice milestones and cannot repeatedly add the same starting bonus.
+
+## Release verification
+
+React Router 7 keeps the existing BrowserRouter and URL structure. The browser test checks direct module links, browser history, fallback redirects and practice restarts. The frontend app-version meta tag and API health response use the respective package versions. Keep them in sync.
+
+Older installations have a mislabeled straight flush. The practice API normalizes that exact deal before it displays or scores it. The stored question and earlier scores stay intact.

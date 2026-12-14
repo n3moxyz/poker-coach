@@ -63,7 +63,7 @@ poker-coach/
     │   │       └── coachingService.ts  # Claude API for deep analysis
     │   └── prisma/
     │       ├── schema.prisma      # Database models (incl. PokerHand)
-    │       ├── seed.ts            # Smart seeder (threshold guard, re-seeds questions only)
+    │       ├── seed.ts            # Fresh database seed with a non-destructive guard
     │       └── questions/         # Per-module question files (35-50 each, 385 total)
     │           ├── hand-rankings.ts, board-reading.ts, hand-flow.ts
     │           ├── position.ts, preflop.ts, betting-basics.ts
@@ -125,40 +125,7 @@ poker-coach/
 
 ## First Run Setup
 
-### 1. Install Dependencies
-```bash
-cd packages/backend && npm install
-cd ../frontend && npm install
-```
-
-### 2. Set Up Environment Variables
-```bash
-# Copy examples
-cp packages/backend/.env.example packages/backend/.env
-cp packages/frontend/.env.example packages/frontend/.env
-```
-
-Required variables:
-- `DATABASE_URL` - PostgreSQL connection string
-- `CLERK_SECRET_KEY` - Clerk backend key
-- `CLERK_PUBLISHABLE_KEY` - Clerk frontend key
-- `ANTHROPIC_API_KEY` - (Optional) For AI deep analysis coaching via Claude API
-
-### 3. Database Setup
-```bash
-cd packages/backend
-npx prisma migrate dev --name init
-npx prisma db seed
-```
-
-### 4. Run Development Servers
-```bash
-# Terminal 1 - Backend (port 5001)
-cd packages/backend && npm run dev
-
-# Terminal 2 - Frontend (port 5000)
-cd packages/frontend && npm run dev
-```
+Follow [README.md](README.md) for the isolated demo, persistent development setup, tests and recovery. Use the demo for QA.
 
 ## Commands
 
@@ -214,14 +181,14 @@ cd packages/frontend && npm run dev
 
 ## Module Status System
 
-Status is calculated **dynamically** based on accuracy:
+The server checks cumulative accuracy and preserves earned milestones.
 
 | Status | Condition |
 |--------|-----------|
 | LOCKED | User lacks XP to unlock |
 | UNLOCKED | Available but no progress yet |
-| IN_PROGRESS | <70% accuracy |
-| COMPLETED | ≥70% accuracy |
+| IN_PROGRESS | Started without meeting a milestone |
+| COMPLETED | ≥70% over 10+ answers |
 | MASTERED | 80%+ accuracy over 20+ questions |
 
 ## Practice Session Features
@@ -327,7 +294,7 @@ Managed by Zustand store (`gameStore.ts`). AI turns process automatically with d
 Achievements are unlocked automatically when conditions are met:
 - **Rarity tiers**: COMMON, RARE, EPIC, LEGENDARY
 - **XP rewards**: Each achievement grants bonus XP on unlock
-- **Conditions**: Stored as JSON, checked asynchronously (fire-and-forget)
+- **Conditions**: Stored as JSON, checked within the write transaction
 
 Examples: First correct answer, 7-day streak, module mastery, etc.
 
@@ -358,7 +325,7 @@ New users take an initial assessment before accessing modules:
 - chipDelta uses `handStartChips` snapshot (captured before blinds) — NOT `state.players` at showdown
 - Mobile breakpoints: `sm:` (640px) for game components, `xs` card size on mobile, `sm` on desktop
 - Hand replayer: pure-function `reconstructReplayState()` in `replayEngine.ts` — no store dependency
-- Questions live in `prisma/questions/` (one file per module). Seed uses a threshold guard (`QUESTION_POOL_THRESHOLD = 200`) to re-seed only when pool is small, preserving user data on production deploys
+- The seed preserves existing questions. Use a reviewed data correction for existing installations.
 - GameTable accepts `isReplay` prop to disable active highlighting and show all cards
 - XP submission converts coaching grade (Good/Okay/Mistake) → letter grade (A/B/C/D/F) via numeric score thresholds — backend expects letter grades
 - HandSummary accepts `isSignedIn` prop to show "Sign in to earn XP" when not authenticated

@@ -41,7 +41,7 @@ export default function ModuleList() {
       await resetPlacementTest.mutateAsync();
       window.location.href = '/placement-test';
     } catch (error) {
-      console.error('Failed to reset placement test:', error);
+
       setConfirmReset(false);
     }
   };
@@ -64,7 +64,7 @@ export default function ModuleList() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-white mb-2 font-display tracking-tight">Learning Modules</h1>
         <p className="text-muted-foreground">
-          Master each module to unlock the next. You have{' '}
+          Earn XP to unlock more modules. You have{' '}
           <span className="text-gold">{formatXp(data?.totalXp || 0)} XP</span>.
         </p>
       </div>
@@ -88,7 +88,7 @@ export default function ModuleList() {
               onClick={(e) => isLocked && e.preventDefault()}
             >
               {/* Module number */}
-              <div className="flex-shrink-0 w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-background-tertiary flex items-center justify-center">
+              <div className="hidden flex-shrink-0 w-10 h-10 rounded-full bg-background-tertiary sm:flex items-center justify-center">
                 <span className="text-sm sm:text-lg font-bold text-muted-foreground">
                   {index + 1}
                 </span>
@@ -102,7 +102,7 @@ export default function ModuleList() {
               {/* Content */}
               <div className="flex-1 min-w-0 overflow-hidden">
                 <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <h2 className="font-semibold text-white truncate text-sm sm:text-base">
+                  <h2 className="font-semibold text-white text-sm sm:text-base">
                     {module.name}
                   </h2>
                   <span
@@ -134,7 +134,7 @@ export default function ModuleList() {
                   {isLocked && (
                     <>
                       <span className="text-muted hidden sm:inline">·</span>
-                      <span className="text-muted-foreground whitespace-nowrap">
+                      <span className="text-muted-foreground">
                         {data?.totalXp != null && module.unlockRequirement > data.totalXp
                           ? `Earn ${formatXp(module.unlockRequirement - data.totalXp)} more XP to unlock`
                           : `Unlocks at ${formatXp(module.unlockRequirement)} XP`}
@@ -194,7 +194,7 @@ export default function ModuleList() {
           {placementResults && (
             <div className="flex items-center gap-2 text-sm">
               <span className="text-muted-foreground">
-                Score: <span className="text-green-400 font-medium">{placementResults.score}/{placementResults.totalQuestions}</span>
+                {placementResults.totalQuestions ? `Score: ${placementResults.score}/${placementResults.totalQuestions}` : 'Skipped'}
               </span>
               <span className="text-muted">•</span>
               <span className="text-purple-400 font-medium">{placementResults.level}</span>
@@ -278,7 +278,7 @@ export default function ModuleList() {
 
           {/* Action buttons */}
           <div className="flex gap-3">
-            <button
+            {placementResults.totalQuestions > 0 && <button
               onClick={() => setShowPlacementDetails(!showPlacementDetails)}
               className="flex-1 py-3 px-4 rounded-lg bg-background-tertiary text-muted-foreground hover:text-white hover:bg-background transition-colors flex items-center justify-center gap-2 active:scale-[0.98]"
             >
@@ -293,7 +293,7 @@ export default function ModuleList() {
                   View Results
                 </>
               )}
-            </button>
+            </button>}
             <button
               onClick={handleRetakePlacementTest}
               disabled={resetPlacementTest.isPending}
@@ -322,6 +322,7 @@ export default function ModuleList() {
               )}
             </button>
           </div>
+          {resetPlacementTest.isError && <p role="alert">We couldn’t restart the test. Try again.</p>}
           {confirmReset && !resetPlacementTest.isPending && (
             <button
               onClick={() => setConfirmReset(false)}

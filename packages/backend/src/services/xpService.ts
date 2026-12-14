@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 
 const BASE_XP = 10;
 
@@ -79,7 +79,7 @@ export function calculateXp(params: XpCalculationParams): {
 
 // Check if the user has already answered a question today
 export async function hasAnsweredToday(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<boolean> {
   const today = new Date();
@@ -88,6 +88,8 @@ export async function hasAnsweredToday(
   const answer = await prisma.userAnswer.findFirst({
     where: {
       userId,
+      question: { isPlacementTest: false },
+      isCorrect: true,
       createdAt: {
         gte: today,
       },
@@ -99,7 +101,7 @@ export async function hasAnsweredToday(
 
 // Update user's total XP and level
 export async function updateUserXp(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string,
   xpToAdd: number
 ): Promise<{ totalXp: number; level: number; leveledUp: boolean }> {

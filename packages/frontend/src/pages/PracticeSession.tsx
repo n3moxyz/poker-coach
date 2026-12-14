@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, memo, useMemo } from 'react';
+import { useAuth } from '@clerk/clerk-react';
+import { useRef, useState, useEffect, useCallback, memo, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import CheckCircle from 'lucide-react/dist/esm/icons/check-circle';
 import XCircle from 'lucide-react/dist/esm/icons/x-circle';
@@ -10,7 +11,7 @@ import SkipForward from 'lucide-react/dist/esm/icons/skip-forward';
 import ThumbsUp from 'lucide-react/dist/esm/icons/thumbs-up';
 import ThumbsDown from 'lucide-react/dist/esm/icons/thumbs-down';
 import LogOut from 'lucide-react/dist/esm/icons/log-out';
-import { useQuestions, useSubmitAnswer, useCompleteSession } from '@/hooks/useApi';
+import { useQuestions, useSubmitAnswer } from '@/hooks/useApi';
 import { useHotkeys } from '@/hooks/useHotkeys';
 import { cn, formatXp } from '@/lib/utils';
 import type { Question, AnswerResult } from '@/lib/api';
@@ -88,117 +89,78 @@ interface SessionState {
   isComplete: boolean;
 }
 
-// Session storage for resume functionality
-interface SavedSession {
-  moduleSlug: string;
-  questionIds: string[];
-  currentIndex: number;
-  answers: SessionState['answers'];
+interface SavedSession extends SessionState {
+  questions: Question[];
   savedAt: number;
+  attemptId: string;
+  pending?: string;
 }
 
-const SESSION_STORAGE_KEY = 'poker-coach-session';
-const SESSION_EXPIRY_MS = 24 * 60 * 60 * 1000; // 24 hours
-
-function getSavedSession(slug: string): SavedSession | null {
+function readSession(key: string): SavedSession | null {
   try {
-    const saved = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!saved) return null;
-    const session: SavedSession = JSON.parse(saved);
-    // Check if session is for this module and not expired
-    if (session.moduleSlug === slug && Date.now() - session.savedAt < SESSION_EXPIRY_MS) {
-      return session;
-    }
-    return null;
+    const saved: SavedSession = JSON.parse(localStorage.getItem(key) || 'null');
+    if (!saved || !Number.isFinite(saved.savedAt) || Date.now() - saved.savedAt >= 86400000 ||
+        !Array.isArray(saved.questions) || !Array.isArray(saved.answers) ||
+        !Number.isInteger(saved.currentIndex) || !saved.questions[saved.currentIndex] ||
+        !saved.attemptId || saved.isComplete ||
+        ![saved.currentIndex, saved.currentIndex + 1].includes(saved.answers.length) ||
+        !saved.questions.every(q => q?.id && q.content?.question) ||
+        !saved.answers.every((a,i) => a.questionId === saved.questions[i].id &&
+          (a.skipped || (a.result?.xp && Array.isArray(a.result.achievements))))) return null;
+    return saved;
   } catch {
     return null;
   }
 }
 
-function saveSession(slug: string, questionIds: string[], state: SessionState): void {
-  try {
-    const session: SavedSession = {
-      moduleSlug: slug,
-      questionIds,
-      currentIndex: state.currentIndex,
-      answers: state.answers,
-      savedAt: Date.now(),
-    };
-    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function clearSavedSession(): void {
-  try {
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors
-  }
+function answerXp(result: AnswerResult | null) {
+  return result ? result.xp.earned + result.xp.masteryBonus +
+    result.achievements.reduce((sum, achievement) => sum + achievement.xpReward, 0) : 0;
 }
 
 export default function PracticeSession() {
   const { slug } = useParams<{ slug: string }>();
-  const { data, isLoading, error } = useQuestions(slug || '', QUESTIONS_PER_SESSION);
+  const { userId } = useAuth();
+  const storageKey = `poker-coach-session:v2:${userId}:${slug}`;
+  const [saved] = useState(() => readSession(storageKey));
+  const { data: fresh, isLoading, error, refetch } = useQuestions(slug || '', QUESTIONS_PER_SESSION);
+  const data = fresh && saved ? { ...fresh, questions: saved.questions } : fresh;
   const submitAnswer = useSubmitAnswer();
-
   const navigate = useNavigate();
-
-  const [session, setSession] = useState<SessionState>({
-    currentIndex: 0,
-    answers: [],
-    isComplete: false,
-  });
-  const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
-  const [showResult, setShowResult] = useState(false);
-  const [currentResult, setCurrentResult] = useState<AnswerResult | null>(null);
-  const [startTime, setStartTime] = useState<number>(Date.now());
+  const [session, setSession] = useState<SessionState>(saved ?? { currentIndex: 0, answers: [], isComplete: false });
+  const restored = saved?.answers[saved.currentIndex];
+  const [selectedAnswer, setSelectedAnswer] = useState<string | null>(restored?.answer ?? saved?.pending ?? null);
+  const [showResult, setShowResult] = useState(Boolean(restored?.result));
+  const [currentResult, setCurrentResult] = useState<AnswerResult | null>(restored?.result ?? null);
+  const [startTime, setStartTime] = useState(Date.now);
   const [showHint, setShowHint] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
-  const [hasRestoredSession, setHasRestoredSession] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
+  const [failed, setFailed] = useState(Boolean(saved?.pending));
+  const [canSave, setCanSave] = useState(true);
+  const [attemptId] = useState(() => saved?.attemptId ?? crypto.randomUUID());
+  const dialog = useRef<HTMLDialogElement>(null);
 
-  // Check for saved session and restore if questions match
   useEffect(() => {
-    if (!slug || !data?.questions || hasRestoredSession) return;
+    if (showExitConfirm) dialog.current?.showModal();
+  }, [showExitConfirm]);
 
-    const saved = getSavedSession(slug);
-    if (saved && saved.questionIds.length === data.questions.length) {
-      // Check if question IDs match (same session)
-      const currentIds = data.questions.map(q => q.id);
-      const idsMatch = saved.questionIds.every((id, i) => id === currentIds[i]);
-
-      if (idsMatch && saved.currentIndex > 0) {
-        // Restore the session
-        setSession({
-          currentIndex: saved.currentIndex,
-          answers: saved.answers,
-          isComplete: false,
-        });
-      }
-    }
-    setHasRestoredSession(true);
-  }, [slug, data?.questions, hasRestoredSession]);
-
-  // Save session whenever answers change
   useEffect(() => {
-    if (!slug || !data?.questions || session.isComplete) return;
-    if (session.answers.length > 0) {
-      const questionIds = data.questions.map(q => q.id);
-      saveSession(slug, questionIds, session);
+    if (!data?.questions) return;
+    try {
+      if (session.isComplete) localStorage.removeItem(storageKey);
+      else localStorage.setItem(storageKey, JSON.stringify({
+        ...session, questions: data.questions, attemptId, savedAt: Date.now(),
+        pending: showResult ? undefined : selectedAnswer,
+      }));
+    } catch {
+      setCanSave(false);
     }
-  }, [slug, data?.questions, session]);
-
-  // Clear saved session when complete
-  useEffect(() => {
-    if (session.isComplete) {
-      clearSavedSession();
-    }
-  }, [session.isComplete]);
+  }, [storageKey, session, data?.questions, attemptId, showResult, selectedAnswer]);
 
   // Reset start time and hint when moving to next question
   useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
     setStartTime(Date.now());
     setShowHint(false);
   }, [session.currentIndex]);
@@ -207,6 +169,8 @@ export default function PracticeSession() {
 
   const handleSelectAnswer = useCallback((answer: string) => {
     if (showResult || isChecking) return;
+    if (failed && selectedAnswer !== answer) return;
+    setFailed(false);
     setSelectedAnswer(answer);
 
     // Auto-submit when an answer is selected
@@ -220,7 +184,8 @@ export default function PracticeSession() {
     // Submit to backend - result appears as soon as backend responds
     submitAnswer.mutate({
       questionId: currentQuestion.id,
-      answer: answer,
+      attemptId: attemptId + "-" + session.currentIndex,
+      answer,
       timeSpent,
     }, {
       onSuccess: (result) => {
@@ -236,12 +201,14 @@ export default function PracticeSession() {
         }));
       },
       onError: () => {
+        setFailed(true);
         setIsChecking(false);
       },
     });
-  }, [showResult, isChecking, currentQuestion, startTime, submitAnswer]);
+  }, [showResult, isChecking, currentQuestion, startTime, submitAnswer, failed, selectedAnswer, attemptId, session.currentIndex]);
 
   const handleNext = useCallback(() => {
+    if (!showResult) return;
     if (session.currentIndex >= (data?.questions.length || 0) - 1) {
       setSession((prev) => ({ ...prev, isComplete: true }));
     } else {
@@ -251,13 +218,13 @@ export default function PracticeSession() {
       setCurrentResult(null);
       setIsChecking(false);
     }
-  }, [session.currentIndex, data?.questions.length]);
+  }, [showResult, session.currentIndex, data?.questions.length]);
 
   const handleSkip = useCallback(() => {
     if (showResult || isChecking) return;
     if (!currentQuestion) return;
 
-    // Record as skipped (counts as incorrect)
+    // Skips do not change the accuracy denominator.
     setSession((prev) => ({
       ...prev,
       answers: [
@@ -288,7 +255,7 @@ export default function PracticeSession() {
     if (!currentQuestion) return [];
     const content = currentQuestion.content as Record<string, unknown>;
     if (currentQuestion.type === 'HAND_COMPARE') {
-      return ['hand1', 'hand2'];
+      return content.reversed ? ['hand2', 'hand1'] : ['hand1', 'hand2'];
     }
     if (currentQuestion.type === 'PLAY_FOLD') {
       return ['Play', 'Fold'];
@@ -303,7 +270,7 @@ export default function PracticeSession() {
   // Keyboard shortcuts
   useHotkeys(
     useMemo(
-      () => [
+      () => showExitConfirm || session.isComplete || failed ? [] : [
         // Next question (after answering)
         {
           key: 'ArrowRight',
@@ -320,22 +287,11 @@ export default function PracticeSession() {
           callback: handleNext,
           enabled: showResult,
         },
-        // Number keys to select answers (1, 2, 3)
-        {
-          key: '1',
-          callback: () => currentOptions[0] && handleSelectAnswer(currentOptions[0]),
-          enabled: !showResult && !isChecking && currentOptions.length >= 1,
-        },
-        {
-          key: '2',
-          callback: () => currentOptions[1] && handleSelectAnswer(currentOptions[1]),
-          enabled: !showResult && !isChecking && currentOptions.length >= 2,
-        },
-        {
-          key: '3',
-          callback: () => currentOptions[2] && handleSelectAnswer(currentOptions[2]),
-          enabled: !showResult && !isChecking && currentOptions.length >= 3,
-        },
+        ...currentOptions.map((option, index) => ({
+          key: String(index + 1),
+          callback: () => handleSelectAnswer(option),
+          enabled: !showResult && !isChecking,
+        })),
         // Hint toggle
         {
           key: 'h',
@@ -349,7 +305,7 @@ export default function PracticeSession() {
           enabled: !showResult && !isChecking,
         },
       ],
-      [showResult, isChecking, currentOptions, handleNext, handleSelectAnswer, toggleHint, handleSkip]
+      [showExitConfirm, session.isComplete, failed, showResult, isChecking, currentOptions, handleNext, handleSelectAnswer, toggleHint, handleSkip]
     )
   );
 
@@ -361,6 +317,7 @@ export default function PracticeSession() {
     return (
       <div className="md:ml-64 p-8 text-center">
         <p className="text-red-400">Questions are taking a moment to load.</p>
+        <button className="btn-primary m-4" onClick={() => refetch()}>Retry</button>
         <Link to={`/modules/${slug}`} className="text-gold hover:text-gold-light mt-4 inline-block">
           Back to Module
         </Link>
@@ -390,19 +347,19 @@ export default function PracticeSession() {
   }
 
   // Calculate current session stats for exit confirmation
-  const answeredCount = session.answers.length;
+  const answeredCount = session.answers.filter(a => !a.skipped).length;
   const correctCount = session.answers.filter((a) => a.result?.isCorrect).length;
-  const totalXpEarned = session.answers.reduce((sum, a) => sum + (a.result?.xp?.earned || 0), 0);
+  const totalXpEarned = session.answers.reduce((sum, a) => sum + answerXp(a.result), 0);
 
   return (
     <div className="md:ml-64 pb-20 md:pb-6">
       {/* Save & Exit Confirmation Modal */}
       {showExitConfirm && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+        <dialog ref={dialog} aria-label="Save and exit" onClose={() => setShowExitConfirm(false)} className="rounded-2xl bg-transparent text-white backdrop:bg-black/70">
           <div className="card max-w-sm w-full">
             <h3 className="text-lg font-semibold text-white mb-2">Save & Exit?</h3>
             <p className="text-muted-foreground text-sm mb-4">
-              Your progress has been saved automatically.
+              {canSave ? 'Resume here within 24 hours on this browser.' : 'Browser storage is unavailable. Only submitted answers will be kept.'}
             </p>
 
             {answeredCount > 0 && (
@@ -439,14 +396,15 @@ export default function PracticeSession() {
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <button
+          disabled={isChecking}
           onClick={() => setShowExitConfirm(true)}
-          className="inline-flex items-center gap-2 text-muted-foreground hover:text-white transition-colors"
+          className="inline-flex min-h-11 items-center gap-2 text-muted-foreground hover:text-white transition-colors"
         >
           <LogOut className="w-4 h-4" />
           Save & Exit
@@ -468,6 +426,7 @@ export default function PracticeSession() {
 
       {/* Question card */}
       <div className="card felt-bg mb-6">
+        <fieldset className="min-w-0" disabled={failed || isChecking}>
         <QuestionDisplay
           question={currentQuestion}
           selectedAnswer={selectedAnswer}
@@ -475,11 +434,12 @@ export default function PracticeSession() {
           showResult={showResult}
           correctAnswer={currentResult?.correctAnswer}
         />
+        </fieldset>
       </div>
 
       {/* Result feedback */}
       {showResult && currentResult && (
-        <div className="animate-slide-up mb-6">
+        <div role="status" className="animate-slide-up mb-6">
           <div
             className={cn(
               'card border-2',
@@ -510,13 +470,16 @@ export default function PracticeSession() {
             </div>
             <p className="text-muted-foreground">{currentResult.explanation}</p>
 
+            {currentResult.xp.masteryBonus > 0 && (
+              <p className="text-gold mt-3">Module mastered · +{currentResult.xp.masteryBonus} XP</p>
+            )}
             {/* Achievement notifications */}
             {currentResult.achievements.length > 0 && (
               <div className="mt-4 space-y-2">
                 {currentResult.achievements.map((achievement, i) => (
                   <div
                     key={i}
-                    className="flex items-center gap-2 p-2 rounded-lg bg-gold/20 border border-gold/30"
+                    className="flex flex-wrap items-center gap-2 p-2 rounded-lg bg-gold/20 border border-gold/30"
                   >
                     <Trophy className="w-5 h-5 text-gold" />
                     <span className="text-gold font-medium">
@@ -551,8 +514,17 @@ export default function PracticeSession() {
         </div>
       )}
 
-      {/* Hint and Skip buttons - show when not answered yet */}
-      {!showResult && !isChecking && (
+      {failed && selectedAnswer && (
+        <div role="alert" className="card mb-4">
+          <p>We couldn’t confirm your answer. Retry to check it without scoring twice.</p>
+          <button className="btn-primary mt-3 w-full" onClick={() => handleSelectAnswer(selectedAnswer)}>Retry</button>
+          <button className="btn-ghost mt-2 w-full" onClick={() => {
+            try { localStorage.removeItem(storageKey); } catch { /* Storage disabled. */ }
+            navigate(`/practice/${slug}`, { replace: true });
+          }}>Start a fresh drill</button>
+        </div>
+      )}
+      {!showResult && !isChecking && !failed && (
         <div className="flex gap-3 mb-4">
           <button
             onClick={toggleHint}
@@ -777,17 +749,17 @@ const QuestionDisplay = memo(function QuestionDisplay({
         <h2 className="text-lg font-semibold text-white mb-6 text-center">
           {content.question as string}
         </h2>
-        <div className="grid md:grid-cols-2 gap-6">
+        <div className="grid lg:grid-cols-2 gap-4">
           {[
             { hand: hand1, value: 'hand1', num: 1 },
             { hand: hand2, value: 'hand2', num: 2 },
-          ].map(({ hand, value, num }) => (
+          ].sort((a, b) => content.reversed ? b.num - a.num : a.num - b.num).map(({ hand, value }, index) => (
             <button
               key={value}
               onClick={() => onSelect(value)}
               disabled={showResult}
               className={cn(
-                'p-4 rounded-xl border-2 transition-all relative',
+                'p-2 sm:p-4 rounded-xl border-2 transition-all relative',
                 selectedAnswer === value
                   ? 'border-gold bg-gold/10'
                   : 'border-border hover:border-border-light',
@@ -802,11 +774,11 @@ const QuestionDisplay = memo(function QuestionDisplay({
             >
               {!showResult && (
                 <kbd className="hidden sm:flex absolute top-2 left-2 items-center justify-center w-6 h-6 text-xs bg-background-tertiary rounded text-muted-foreground">
-                  {num}
+                  {index + 1}
                 </kbd>
               )}
               <div className="text-sm text-muted-foreground mb-2">
-                {hand.name}
+                {showResult ? hand.name : `Hand ${index + 1}`}
               </div>
               <div className="flex justify-center gap-1">
                 {hand.cards.map((card, i) => (
@@ -920,25 +892,15 @@ interface SessionSummaryProps {
 
 function SessionSummary({ moduleName, slug, answers }: SessionSummaryProps) {
   const navigate = useNavigate();
-  const completeSession = useCompleteSession();
 
   const totalCorrect = answers.filter((a) => a.result?.isCorrect).length;
   const totalSkipped = answers.filter((a) => a.skipped).length;
   const totalAnswered = answers.length - totalSkipped;
-  const totalXp = answers.reduce((sum, a) => sum + (a.result?.xp.earned || 0), 0);
+  const totalXp = answers.reduce((sum, a) => sum + answerXp(a.result), 0);
   const accuracy = totalAnswered > 0 ? Math.round((totalCorrect / totalAnswered) * 100) : 0;
 
-  // Module is considered completed at 70%+ accuracy
-  const isModuleCompleted = accuracy >= 70;
-
-  // Mark session as complete on mount
-  useEffect(() => {
-    completeSession.mutate({
-      moduleSlug: slug,
-      correctCount: totalCorrect,
-      totalCount: answers.length,
-    });
-  }, []);
+  const status = [...answers].reverse().find(a => a.result)?.result?.moduleProgress.status;
+  const isModuleCompleted = status === 'COMPLETED' || status === 'MASTERED';
 
   return (
     <div className="md:ml-64 pb-20 md:pb-6">
@@ -946,7 +908,7 @@ function SessionSummary({ moduleName, slug, answers }: SessionSummaryProps) {
         {isModuleCompleted ? (
           <>
             <div className="text-5xl mb-3">🎉</div>
-            <h1 className="text-2xl font-bold text-white mb-2">Module Completed!</h1>
+            <h1 className="text-2xl font-bold text-white mb-2">{status === 'MASTERED' ? 'Module Mastered!' : 'Module Completed!'}</h1>
             <p className="text-green-400">{moduleName}</p>
           </>
         ) : (
@@ -957,9 +919,9 @@ function SessionSummary({ moduleName, slug, answers }: SessionSummaryProps) {
         )}
       </div>
 
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <div className="grid grid-cols-3 gap-2 mb-6 [&>.card]:px-1 [&_.text-3xl]:text-xl">
         <div className="card text-center">
-          <div className="text-3xl font-bold text-green-400">{totalCorrect}/{answers.length}</div>
+          <div className="text-3xl font-bold text-green-400">{totalCorrect}/{totalAnswered || answers.length}</div>
           <div className="text-sm text-muted-foreground">Correct</div>
         </div>
         <div className="card text-center">
@@ -967,7 +929,7 @@ function SessionSummary({ moduleName, slug, answers }: SessionSummaryProps) {
           <div className="text-sm text-muted-foreground">XP Earned</div>
         </div>
         <div className="card text-center">
-          <div className="text-3xl font-bold text-blue-400">{accuracy}%</div>
+          <div className="text-3xl font-bold text-blue-400">{totalAnswered ? accuracy + '%' : '—'}</div>
           <div className="text-sm text-muted-foreground">Accuracy</div>
         </div>
       </div>
@@ -1020,13 +982,13 @@ function SessionSummary({ moduleName, slug, answers }: SessionSummaryProps) {
               You've achieved {accuracy}% accuracy!
             </p>
             <p className="text-muted-foreground text-sm mt-1">
-              This module is now marked as completed.
+              Your progress is saved.
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <button
-              onClick={() => navigate(`/practice/${slug}`)}
+              onClick={() => navigate(`/practice/${slug}`, { replace: true })}
               className="btn-secondary py-4"
             >
               Practice More
@@ -1045,16 +1007,16 @@ function SessionSummary({ moduleName, slug, answers }: SessionSummaryProps) {
           {/* Encouragement message */}
           <div className="card border-yellow-500/30 bg-yellow-500/10 mb-6 text-center">
             <p className="text-yellow-400 font-medium">
-              Need 70% accuracy to complete this module
+              Complete with 70% accuracy over at least 10 answered questions
             </p>
             <p className="text-muted-foreground text-sm mt-1">
-              You got {accuracy}%. Keep practicing!
+              Skipped questions don’t affect your accuracy.
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <button
-              onClick={() => navigate(`/practice/${slug}`)}
+              onClick={() => navigate(`/practice/${slug}`, { replace: true })}
               className="btn-primary py-4"
             >
               Practice Again

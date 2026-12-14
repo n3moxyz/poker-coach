@@ -28,13 +28,6 @@ export default function TableView({
   correctAnswer,
   className,
 }: TableViewProps) {
-  // Position players around the table (for 3 players)
-  const playerPositions: Record<number, { top?: string; bottom?: string; left?: string; right?: string }> = {
-    1: { bottom: '0', left: '50%' },
-    2: { top: '10%', left: '5%' },
-    3: { top: '10%', right: '5%' },
-  };
-
   const getPlayerState = (playerName: string) => {
     if (!showResult) {
       if (selectedPlayer === playerName) return 'selected';
@@ -57,25 +50,13 @@ export default function TableView({
 
   return (
     <div className={cn('relative w-full max-w-2xl mx-auto', className)}>
-      {/* Wrapper with padding to accommodate players positioned outside the table */}
-      <div className="pt-4 pb-28 sm:pb-32">
-        {/* Poker Table */}
-        <div className="relative aspect-[16/10] bg-gradient-to-b from-felt-green to-felt-dark rounded-[50%] border-8 border-felt-border shadow-2xl">
-          {/* Table Rim */}
-          <div className="absolute inset-0 rounded-[50%] border-4 border-felt-rim opacity-50" />
-
-          {/* Community Cards - Center */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-            <div className="flex gap-1 sm:gap-2">
-              {board.map((card, index) => (
-                <PlayingCard key={index} card={card} size="sm" />
-              ))}
-            </div>
-          </div>
-
-          {/* Players */}
+      <p className="text-center text-sm text-white/80 mb-2">Community cards</p>
+      <div className="flex justify-center gap-1 mb-5">
+        {board.map(card => <PlayingCard key={card} card={card} size="sm" />)}
+      </div>
+      <div className="flex flex-wrap justify-center gap-2">
           {players.map((player) => {
-            const position = playerPositions[player.seat] || {};
+
             const state = getPlayerState(player.name);
             const isClickable = !disabled && onSelectPlayer;
 
@@ -85,20 +66,11 @@ export default function TableView({
                 onClick={() => isClickable && onSelectPlayer?.(player.name)}
                 disabled={disabled}
                 className={cn(
-                  'absolute transform',
+                  'relative',
                   'transition-all duration-200',
                   isClickable && !disabled && 'hover:scale-105 cursor-pointer',
                   disabled && 'cursor-default'
                 )}
-                style={{
-                  top: position.top,
-                  bottom: position.bottom,
-                  left: position.left,
-                  right: position.right,
-                  transform: position.bottom === '0'
-                    ? 'translateX(-50%) translateY(50%)'
-                    : undefined,
-                }}
               >
                 <div
                   className={cn(
@@ -125,8 +97,7 @@ export default function TableView({
               </button>
             );
           })}
-        </div>
-      </div>
+    </div>
     </div>
   );
 }

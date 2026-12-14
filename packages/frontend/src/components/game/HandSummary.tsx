@@ -44,6 +44,7 @@ const ANALYSIS_GRADE_COLORS: Record<string, string> = {
 export default function HandSummary({ record, onPlayAgain, onBackToMenu, xpEarned, sessionContext, isSignedIn }: HandSummaryProps) {
   const humanPlayer = record.players.find((p) => p.id === 'human');
   const won = record.winners.includes('You');
+  const split = won && record.winners.length > 1;
   const chipDelta = humanPlayer?.chipDelta || 0;
 
   // Auto-generate retrospective analysis (instant, no API)
@@ -98,7 +99,7 @@ export default function HandSummary({ record, onPlayAgain, onBackToMenu, xpEarne
             </span>
           ) : (
             <span className="text-xs text-muted-foreground">
-              No XP earned this time, try again!
+              Waiting for XP confirmation
             </span>
           )}
         </div>
@@ -164,13 +165,13 @@ export default function HandSummary({ record, onPlayAgain, onBackToMenu, xpEarne
       )}>
         <Trophy className={cn('w-8 h-8 mx-auto mb-2', won ? 'text-gold animate-bounce-subtle' : 'text-gray-500')} />
         <h2 className={cn('text-xl font-bold mb-1', won ? 'text-gold' : 'text-red-400')}>
-          {won ? 'You won!' : 'Tough hand'}
+          {split ? 'Split pot' : won ? 'You won!' : 'Tough hand'}
         </h2>
         <div className={cn('text-sm font-semibold', chipDelta >= 0 ? 'text-green-400' : 'text-red-400', chipDelta > 0 && 'animate-slide-up')}>
           {chipDelta >= 0 ? '+' : ''}{chipDelta} chips
         </div>
         <div className="text-xs text-muted-foreground mt-1">
-          {won ? `Took down a $${record.pot} pot` : `Pot: $${record.pot}`}
+          {won && !split ? `Took down a $${record.pot} pot` : `Pot: $${record.pot}`}
         </div>
       </div>
 

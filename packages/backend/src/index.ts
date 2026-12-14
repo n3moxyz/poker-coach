@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
+import './lib/env.js';
 
 import prisma from './lib/prisma.js';
 import { requireAuth } from './middleware/auth.js';
@@ -11,10 +11,9 @@ import statsRouter from './routes/stats.js';
 import placementTestRouter from './routes/placementTest.js';
 import gameRouter from './routes/game.js';
 
-// Load environment variables
-dotenv.config();
-
-const app = express();
+export const app = express();
+const version: string = require('../package.json').version;
+const revision = process.env.SOURCE_COMMIT;
 const PORT = process.env.PORT || 5001;
 const JSON_BODY_LIMIT = '1mb';
 
@@ -47,7 +46,6 @@ app.use(cors({
       return callback(null, true);
     }
 
-    console.log('CORS blocked origin:', origin);
     callback(new Error('Not allowed by CORS'));
   },
   credentials: true,
@@ -56,7 +54,10 @@ app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
 // Health check (no auth required)
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok', timestamp: new Date().toISOString(), version,
+    revision: revision && /^[a-f0-9]{40}$/i.test(revision) ? revision : undefined,
+  });
 });
 
 // API Routes
@@ -158,15 +159,15 @@ app.post('/api/users/sync', requireAuth, async (req, res) => {
       }
     }
 
-    res.json({ user, needsPlacementTest });
+    res.json({ user: { id: user.id }, needsPlacementTest });
   } catch (error) {
-    console.error('Error syncing user:', error);
+    console.error('User sync failed');
     res.status(500).json({ error: 'Failed to sync user' });
   }
 });
 
 // 404 handler
-app.use((req, res) => {
+app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found' });
 });
 
@@ -177,7 +178,7 @@ app.use((err: Error, req: express.Request, res: express.Response, next: express.
 });
 
 // Start server
-app.listen(PORT, () => {
+if (require.main === module) app.listen(PORT, () => {
   console.log(`🎰 Poker Coach API running on port ${PORT}`);
 });
 

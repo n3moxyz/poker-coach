@@ -1,34 +1,26 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { ClerkProvider } from '@clerk/clerk-react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import './index.css';
 
 const clerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
-if (!clerkPubKey) {
-  throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY environment variable');
-}
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 5, // 5 minutes
-      retry: 1,
-    },
-  },
-});
-
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <ClerkProvider publishableKey={clerkPubKey}>
-      <QueryClientProvider client={queryClient}>
+    {!clerkPubKey || clerkPubKey.startsWith('replace_') ? (
+      <main className="min-h-screen grid place-content-center text-center px-5">
+        <h1 className="font-display text-3xl text-gold">Poker Coach</h1>
+        <p className="my-4">Sign-in is not configured.</p>
+        <p>For local practice, follow the demo instructions in README.md.</p>
+      </main>
+    ) : (
+      <ClerkProvider publishableKey={clerkPubKey}>
         <BrowserRouter>
           <App />
         </BrowserRouter>
-      </QueryClientProvider>
-    </ClerkProvider>
+      </ClerkProvider>
+    )}
   </React.StrictMode>
 );

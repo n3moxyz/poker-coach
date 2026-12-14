@@ -1,7 +1,8 @@
+import { practiceQuestion } from '../lib/practiceQuestion.js';
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 import { ensureUserExists } from '../services/userService.js';
-import { calculateModuleStatus, calculateProgressStatus } from '../services/moduleStatusService.js';
+import { calculateModuleStatus } from '../services/moduleStatusService.js';
 import prisma from '../lib/prisma.js';
 
 const router = Router();
@@ -45,7 +46,7 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
         orderBy: { orderIndex: 'asc' },
         include: {
           _count: {
-            select: { questions: true },
+            select: { questions: { where: { isPlacementTest: false } } },
           },
         },
       }),
@@ -58,7 +59,7 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
         SELECT q."moduleId", COUNT(DISTINCT ua."questionId") as "uniqueCorrect"
         FROM "UserAnswer" ua
         JOIN "Question" q ON ua."questionId" = q.id
-        WHERE ua."userId" = ${userId} AND ua."isCorrect" = true
+        WHERE ua."userId" = ${userId} AND ua."isCorrect" = true AND NOT q."isPlacementTest"
         GROUP BY q."moduleId"
       `,
     ]);
@@ -122,7 +123,7 @@ router.get('/:slug', requireAuth, async (req: Request, res: Response) => {
         where: { slug },
         include: {
           _count: {
-            select: { questions: true },
+            select: { questions: { where: { isPlacementTest: false } } },
           },
         },
       }),
@@ -158,14 +159,14 @@ router.get('/:slug', requireAuth, async (req: Request, res: Response) => {
       }),
       prisma.question.groupBy({
         by: ['type'],
-        where: { moduleId: module.id },
+        where: { moduleId: module.id, isPlacementTest: false },
         _count: true,
       }),
       prisma.$queryRaw<Array<{ count: bigint }>>`
         SELECT COUNT(DISTINCT ua."questionId") as count
         FROM "UserAnswer" ua
         JOIN "Question" q ON ua."questionId" = q.id
-        WHERE ua."userId" = ${userId} AND ua."isCorrect" = true AND q."moduleId" = ${module.id}
+        WHERE ua."userId" = ${userId} AND ua."isCorrect" = true AND NOT q."isPlacementTest" AND q."moduleId" = ${module.id}
       `,
     ]);
 
@@ -184,11 +185,7 @@ router.get('/:slug', requireAuth, async (req: Request, res: Response) => {
     }
 
     // Use shared status calculation logic
-    const calculatedStatus = calculateProgressStatus(
-      progress.status,
-      progress.correctAnswers,
-      progress.totalAnswers
-    );
+    const calculatedStatus = calculateModuleStatus({ userProgress: progress, isUnlocked: true });
 
     res.json({
       module: {
@@ -224,7 +221,7 @@ router.get('/:slug', requireAuth, async (req: Request, res: Response) => {
 router.get('/:slug/questions', requireAuth, async (req: Request, res: Response) => {
   try {
     const { slug } = req.params;
-    const count = Math.min(parseInt(req.query.count as string) || 10, 20);
+    const count = Math.min(Math.max(1, parseInt(req.query.count as string) || 10), 20);
     const userId = req.auth!.userId;
 
     const module = await prisma.module.findUnique({
@@ -256,11 +253,9 @@ router.get('/:slug/questions', requireAuth, async (req: Request, res: Response) 
         difficulty: number;
         content: unknown;
         xpValue: number;
-        correctAnswer: string;
-        explanation: string;
       }>
     >`
-      SELECT id, type, difficulty, content, "xpValue", "correctAnswer", explanation
+      SELECT id, type, difficulty, content, "xpValue"
       FROM "Question"
       WHERE "moduleId" = ${module.id}
       AND "isPlacementTest" = false
@@ -268,20 +263,22 @@ router.get('/:slug/questions', requireAuth, async (req: Request, res: Response) 
       LIMIT ${count}
     `;
 
-    // Include correct answers for instant client-side validation
-    // (This is a learning app, not a test - instant feedback is more important)
+    // Open Hand Rankings with a comparison while keeping the rest of the draw random.
+    const compareIndex = questions.findIndex(q => q.type === 'HAND_COMPARE');
+    if (compareIndex > 0) questions.unshift(...questions.splice(compareIndex, 1));
+
     // Shuffle options to prevent pattern recognition
     res.json({
       moduleId: module.id,
       moduleName: module.name,
-      questions: questions.map((q) => ({
+      questions: questions.map(practiceQuestion).map((q) => ({
         id: q.id,
         type: q.type,
         difficulty: q.difficulty,
-        content: shuffleQuestionOptions(q.content),
+        content: q.type === 'HAND_COMPARE'
+          ? { ...(q.content as object), reversed: Math.random() < 0.5 }
+          : shuffleQuestionOptions(q.content),
         xpValue: q.xpValue,
-        correctAnswer: q.correctAnswer,
-        explanation: q.explanation,
       })),
     });
   } catch (error) {

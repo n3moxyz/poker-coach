@@ -77,6 +77,11 @@ export default function PlayVsAI() {
     setFoldChoice(null);
   }, [phase]);
 
+  const recordXp = ({ xpEarned }: { xpEarned: number }) => {
+    setLastXpEarned(xpEarned);
+    addSessionXp(xpEarned);
+  };
+
   // Submit hand for XP when showdown is reached
   useEffect(() => {
     if (phase !== 'showdown') {
@@ -101,22 +106,20 @@ export default function PlayVsAI() {
         smallBlind: config.smallBlind,
         bigBlind: config.bigBlind,
         handHistory: lastHand,
-        result: lastHand.winners.includes('You') ? 'WON' : 'LOST',
+        result: lastHand.actions.some(a => a.playerId === 'human' && a.action === 'fold')
+          ? 'FOLDED' : lastHand.winners.includes('You')
+            ? lastHand.winners.length > 1 ? 'SPLIT' : 'WON'
+            : 'LOST',
         chipsDelta: humanPlayer?.chipDelta || 0,
         overallGrade: letterGrade,
       },
-      {
-        onSuccess: (data) => {
-          setLastXpEarned(data.xpEarned);
-          addSessionXp(data.xpEarned);
-        },
-      }
+      { onSuccess: recordXp }
     );
   }, [phase, handHistory]);
 
   // Handle auto-advance when review is off
   useEffect(() => {
-    if (phase !== 'showdown' || config.showHandReview || tournamentFinished || needsRebuy) {
+    if (phase !== 'showdown' || config.showHandReview || completeHand.isError || completeHand.isPending || tournamentFinished || needsRebuy) {
       if (autoAdvanceTimer.current) {
         clearTimeout(autoAdvanceTimer.current);
         autoAdvanceTimer.current = null;
@@ -136,7 +139,7 @@ export default function PlayVsAI() {
         clearTimeout(autoAdvanceTimer.current);
       }
     };
-  }, [phase, config.showHandReview, tournamentFinished, needsRebuy]);
+  }, [phase, config.showHandReview, completeHand.isError, completeHand.isPending, tournamentFinished, needsRebuy]);
 
   function advanceToNextHand() {
     if (autoAdvanceTimer.current) {
@@ -161,7 +164,7 @@ export default function PlayVsAI() {
     if (config.gameMode === 'cash-game') {
       const humanPlayer = players.find((p) => p.isHuman);
       const sessionPL = humanPlayer
-        ? humanPlayer.chips - config.startingChips + (rebuyCount * config.startingChips)
+        ? humanPlayer.chips - (1 + rebuyCount) * config.startingChips
         : 0;
       const plStr = sessionPL >= 0 ? `+$${sessionPL}` : `-$${Math.abs(sessionPL)}`;
       return `${handNum} | Session P/L: ${plStr}${rebuyCount > 0 ? ` | Rebuys: ${rebuyCount}` : ''}`;
@@ -284,6 +287,14 @@ export default function PlayVsAI() {
     if (lastHand) {
       return (
         <div className="md:ml-64 pb-20 md:pb-6">
+          {completeHand.isError && (
+            <div role="alert" className="card mb-3 text-center">
+              <p>We couldn’t confirm this hand.</p>
+              <button className="btn-secondary mt-3" onClick={() => {
+                if (completeHand.variables) completeHand.mutate(completeHand.variables, { onSuccess: recordXp });
+              }}>Retry save</button>
+            </div>
+          )}
           <HandSummary
             record={lastHand}
             xpEarned={lastXpEarned}

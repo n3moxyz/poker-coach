@@ -28,6 +28,7 @@ async function fetchApi<T>(endpoint: string, options: FetchOptions = {}): Promis
   }
 
   const response = await fetch(`${API_URL}${endpoint}`, {
+    signal: AbortSignal.timeout(30000),
     ...fetchOptions,
     headers,
   });
@@ -93,6 +94,7 @@ export interface AnswerResult {
     newFreezeEarned: boolean;
   };
   moduleProgress: {
+    status: Module['status'];
     masteryScore: number;
     achievedMastery: boolean;
     questionsAnswered: number;
@@ -304,11 +306,11 @@ export const api = {
   // Progress
   getProgress: (token: string) => fetchApi<UserProgress>('/progress', { token }),
 
-  submitAnswer: (token: string, questionId: string, answer: string, timeSpent?: number) =>
+  submitAnswer: (token: string, questionId: string, answer: string, timeSpent?: number, attemptId?: string) =>
     fetchApi<AnswerResult>('/progress/answer', {
       method: 'POST',
       token,
-      body: JSON.stringify({ questionId, answer, timeSpent }),
+      body: JSON.stringify({ questionId, answer, timeSpent, attemptId }),
     }),
 
   completeSession: (token: string, moduleSlug: string, correctCount: number, totalCount: number) =>

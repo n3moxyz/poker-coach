@@ -67,7 +67,7 @@ export function useEquity(
       iterations,
     });
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Depend on card values, as callers can create new arrays on each render.
   }, [
     enabled,
     heroCards?.[0], heroCards?.[1],
@@ -187,7 +187,7 @@ export function useStreetEquities(
       setIsComputing(false);
     }
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Depend on card values, as callers can create new arrays on each render.
   }, [
     enabled,
     heroCards?.[0], heroCards?.[1],

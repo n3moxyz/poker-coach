@@ -38,8 +38,8 @@ function getPlayerPosition(index: number, total: number): { x: number; y: number
   // Place human at bottom center, others distributed clockwise
   const angle = (index / total) * 2 * Math.PI - Math.PI / 2;
   return {
-    x: 50 + 40 * Math.cos(angle),
-    y: 50 + 35 * Math.sin(angle),
+    x: 50 + 37 * Math.cos(angle),
+    y: total === 3 && index !== 0 ? 21 : 50 - 35 * Math.sin(angle),
   };
 }
 
@@ -89,14 +89,14 @@ export default function GameTable({
       )}
       <div className="pt-4 pb-4">
         {/* Poker Table */}
-        <div className="relative aspect-[4/3] sm:aspect-[16/10] bg-gradient-to-b from-felt-green to-felt-dark rounded-[50%] border-4 sm:border-8 border-felt-border shadow-2xl">
+        <div className="relative w-full aspect-[4/3] min-h-[300px] sm:min-h-[396px] sm:aspect-[16/10] bg-gradient-to-b from-felt-green to-felt-dark rounded-[50%] border-4 sm:border-8 border-felt-border shadow-2xl">
           <div className="absolute inset-0 rounded-[50%] border-2 sm:border-4 border-felt-rim opacity-50" />
 
           {/* Community Cards + Pot (pot directly below cards) */}
           <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center gap-1 sm:gap-1.5">
             <div className="flex gap-1 sm:gap-1.5">
               {communityCards.map((card, i) => (
-                <PlayingCard key={cardToString(card)} card={cardToString(card)} size="xs" className={cn('sm:hidden', CARD_STAGGER_CLASSES[i])} />
+                <PlayingCard key={cardToString(card)} card={cardToString(card)} size="xs" className={cn('sm:hidden w-7 h-10 text-xs', CARD_STAGGER_CLASSES[i])} />
               ))}
               {communityCards.map((card, i) => (
                 <PlayingCard key={`sm-${cardToString(card)}`} card={cardToString(card)} size="sm" className={cn('hidden sm:block', CARD_STAGGER_CLASSES[i])} />
@@ -121,8 +121,8 @@ export default function GameTable({
             const pos = getPlayerPosition(idx, players.length);
             const isActive = !isReplay && idx === activePlayerIndex && phase !== 'showdown' && phase !== 'setup';
             const isDealer = idx === dealerIndex;
-            const isSB = idx === (dealerIndex + 1) % players.length;
-            const isBB = idx === (dealerIndex + 2) % players.length;
+            const isSB = players.length === 2 ? isDealer : idx === (dealerIndex + 1) % players.length;
+            const isBB = players.length === 2 ? !isDealer : idx === (dealerIndex + 2) % players.length;
 
             return (
               <div
@@ -137,6 +137,10 @@ export default function GameTable({
                     isActive={isActive}
                     showCards={player.isHuman || showdown || !!isReplay}
                   />
+                  <div className="sm:hidden text-center text-[10px] font-semibold text-gold">
+                    {player.hasFolded ? 'Fold' : player.isAllIn ? 'All-in' :
+                      lastActions[player.id] || (player.currentBet > 0 ? '$' + player.currentBet : null)}
+                  </div>
                 </div>
               </div>
             );
@@ -160,7 +164,7 @@ export default function GameTable({
             return (
               <div
                 key={`action-${player.id}`}
-                className="absolute -translate-x-1/2 -translate-y-1/2 z-[15] pointer-events-none flex flex-col items-center"
+                className="absolute -translate-x-1/2 -translate-y-1/2 z-[15] pointer-events-none hidden sm:flex flex-col items-center"
                 style={{ left: `${actionX}%`, top: `${actionY}%` }}
               >
                 {player.currentBet > 0 && !player.hasFolded && (
@@ -183,35 +187,15 @@ export default function GameTable({
             );
           })}
 
-          {/* Onboarding tooltips — first hand only */}
-          {showOnboarding && (
-            <>
-              {/* Tooltip: Community cards */}
-              <div className="absolute top-2 left-1/2 -translate-x-1/2 z-50 animate-slide-down">
-                <div className="bg-background-secondary border border-gold/30 rounded-xl px-4 py-3 shadow-lg max-w-[260px] text-center">
-                  <p className="text-sm text-white font-medium mb-1">Community Cards</p>
-                  <p className="text-xs text-muted-foreground">Shared cards appear here each street. Everyone uses them.</p>
-                </div>
-              </div>
-
-              {/* Tooltip: Your hand */}
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-50 animate-slide-up">
-                <div className="bg-background-secondary border border-gold/30 rounded-xl px-4 py-3 shadow-lg max-w-[240px] text-center">
-                  <p className="text-sm text-white font-medium mb-1">Your Hand</p>
-                  <p className="text-xs text-muted-foreground">Only you can see these cards. Make the best 5-card hand.</p>
-                </div>
-              </div>
-
-              {/* Dismiss button */}
-              <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-50">
-                <button onClick={dismiss} className="btn-primary text-sm px-6 py-2 animate-scale-in">
-                  Got it, let&#39;s play
-                </button>
-              </div>
-            </>
-          )}
         </div>
       </div>
+      {showOnboarding && (
+        <div className="rounded-xl bg-background-secondary border border-gold/30 p-4 text-sm space-y-2">
+          <p><strong className="text-gold">Your hand</strong> · Only you can see your two cards.</p>
+          <p><strong className="text-gold">Community cards</strong> · Everyone shares the cards in the middle. Make the best five-card hand.</p>
+          <button onClick={dismiss} className="btn-primary w-full">Got it, let&#39;s play</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -219,7 +203,7 @@ export default function GameTable({
 /** Position badge (D / SB / BB) floating at top-left corner of player card */
 function PositionBadge({ isDealer, isSB, isBB }: { isDealer: boolean; isSB: boolean; isBB: boolean }) {
   const badge = isDealer
-    ? { label: 'D', cls: 'bg-gold text-black' }
+    ? { label: isSB ? 'D/SB' : 'D', cls: 'bg-gold text-black' }
     : isSB
       ? { label: 'SB', cls: 'bg-orange-500 text-white' }
       : isBB
@@ -264,7 +248,7 @@ function PlayerSeat({ player, isActive, showCards }: PlayerSeatProps) {
           showCards ? (
             <>
               {player.cards.map((card, i) => (
-                <PlayingCard key={i} card={cardToString(card)} size="xs" className="sm:hidden" />
+                <PlayingCard key={i} card={cardToString(card)} size="xs" className="w-7 h-10 text-xs sm:hidden" />
               ))}
               {player.cards.map((card, i) => (
                 <PlayingCard key={`sm-${i}`} card={cardToString(card)} size="sm" className="hidden sm:block" />

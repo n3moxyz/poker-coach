@@ -80,7 +80,8 @@ router.post('/submit', requireAuth, async (req: Request, res: Response) => {
       answers: Array<{ questionId: string; answer: string }>;
     };
 
-    if (!answers || !Array.isArray(answers)) {
+    if (!Array.isArray(answers) || !answers.length ||
+        answers.some(a => !a || typeof a.questionId !== 'string' || typeof a.answer !== 'string' || !a.answer)) {
       res.status(400).json({ error: 'answers array is required' });
       return;
     }
@@ -98,12 +99,12 @@ router.post('/submit', requireAuth, async (req: Request, res: Response) => {
     // Fetch all questions to validate answers
     const questions = await prisma.question.findMany({
       where: {
-        id: { in: answers.map((a) => a.questionId) },
         isPlacementTest: true,
       },
     });
 
-    if (questions.length !== answers.length) {
+    if (questions.length !== answers.length ||
+        questions.some(q => !answers.some(a => a.questionId === q.id))) {
       res.status(400).json({ error: 'Invalid question IDs in answers' });
       return;
     }

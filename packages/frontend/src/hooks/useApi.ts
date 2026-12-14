@@ -1,6 +1,7 @@
+import { useLocation } from 'react-router-dom';
 import { useAuth, useUser } from '@clerk/clerk-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api, type AnswerResult } from '@/lib/api';
+import { api } from '@/lib/api';
 
 // Hook to get authenticated API token
 export function useApiToken() {
@@ -39,10 +40,11 @@ export function useModule(slug: string) {
 }
 
 export function useQuestions(slug: string, count = 10) {
+  const sessionKey = useLocation().key;
   const getToken = useApiToken();
 
   return useQuery({
-    queryKey: ['questions', slug, count],
+    queryKey: ['questions', slug, count, sessionKey],
     queryFn: async () => {
       const token = await getToken();
       return api.getQuestions(token, slug, count);
@@ -75,29 +77,19 @@ export function useSubmitAnswer() {
       questionId,
       answer,
       timeSpent,
+      attemptId,
     }: {
       questionId: string;
       answer: string;
       timeSpent?: number;
+      attemptId: string;
     }) => {
       const token = await getToken();
-      return api.submitAnswer(token, questionId, answer, timeSpent);
+      return api.submitAnswer(token, questionId, answer, timeSpent, attemptId);
     },
-    onSuccess: (data: AnswerResult) => {
-      // Batch invalidate only essential queries after answer
-      // Progress updates are reflected in the response, so defer refetch
-      queryClient.invalidateQueries({ queryKey: ['progress'], refetchType: 'none' });
-      queryClient.invalidateQueries({ queryKey: ['stats'], refetchType: 'none' });
-
-      // Only invalidate modules if mastery achieved (status changed)
-      if (data.moduleProgress.achievedMastery) {
-        queryClient.invalidateQueries({ queryKey: ['modules'] });
-      }
-
-      // If level up or achievement, invalidate achievements
-      if (data.levelUp || data.achievements.length > 0) {
-        queryClient.invalidateQueries({ queryKey: ['achievements'] });
-        queryClient.invalidateQueries({ queryKey: ['leaderboard'] });
+    onSuccess: () => {
+      for (const key of ['progress', 'stats', 'module', 'modules', 'achievements', 'leaderboard']) {
+        queryClient.invalidateQueries({ queryKey: [key] });
       }
     },
   });
@@ -322,7 +314,7 @@ export function useResetPlacementTest() {
     onSuccess: () => {
       // Invalidate relevant queries after reset
       queryClient.invalidateQueries({ queryKey: ['placementTestStatus'] });
-      queryClient.invalidateQueries({ queryKey: ['placementTestResults'] });
+      queryClient.removeQueries({ queryKey: ['placementTestResults'] });
       queryClient.setQueryData(['placementTestStatus'], {
         needsPlacementTest: true,
       });

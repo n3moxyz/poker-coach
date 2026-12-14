@@ -21,57 +21,16 @@ interface CalculateStatusParams {
   isUnlocked: boolean;
 }
 
-/**
- * Calculate the dynamic status for a module based on user progress.
- *
- * Status rules (based on raw accuracy = correctAnswers/totalAnswers):
- * - LOCKED: User doesn't have enough XP to access
- * - UNLOCKED: Available but no progress yet
- * - IN_PROGRESS: Started but < 70% accuracy
- * - COMPLETED: 70-79% accuracy
- * - MASTERED: 80%+ accuracy
- */
-export function calculateModuleStatus({
-  userProgress,
-  isUnlocked,
-}: CalculateStatusParams): ModuleStatus {
-  if (!userProgress) {
-    return isUnlocked ? 'UNLOCKED' : 'LOCKED';
-  }
+export const MASTERY_MINIMUM = 20;
+export const COMPLETION_MINIMUM = 10;
 
-  if (userProgress.totalAnswers > 0) {
-    const accuracy = (userProgress.correctAnswers / userProgress.totalAnswers) * 100;
-    if (accuracy >= MASTERY_ACCURACY) {
-      return 'MASTERED';
-    }
-    if (accuracy >= COMPLETION_ACCURACY) {
-      return 'COMPLETED';
-    }
-    return 'IN_PROGRESS';
-  }
-
-  return 'UNLOCKED';
-}
-
-/**
- * Calculate status for display in module detail view.
- * Same logic as calculateModuleStatus - based purely on raw accuracy.
- */
-export function calculateProgressStatus(
-  _currentStatus: string,
-  correctAnswers: number,
-  totalAnswers: number
-): ModuleStatus {
-  if (totalAnswers > 0) {
-    const accuracy = (correctAnswers / totalAnswers) * 100;
-    if (accuracy >= MASTERY_ACCURACY) {
-      return 'MASTERED';
-    }
-    if (accuracy >= COMPLETION_ACCURACY) {
-      return 'COMPLETED';
-    }
-    return 'IN_PROGRESS';
-  }
-
-  return 'UNLOCKED';
+// Keep earned milestones. A later mistake must not allow another bonus.
+export function calculateModuleStatus({ userProgress, isUnlocked }: CalculateStatusParams): ModuleStatus {
+  if (!isUnlocked) return 'LOCKED';
+  if (!userProgress?.totalAnswers) return 'UNLOCKED';
+  const { status, correctAnswers, totalAnswers } = userProgress;
+  const accuracy = correctAnswers * 100 / totalAnswers;
+  if (status === 'MASTERED' || (totalAnswers >= MASTERY_MINIMUM && accuracy >= MASTERY_ACCURACY)) return 'MASTERED';
+  if (status === 'COMPLETED' || (totalAnswers >= COMPLETION_MINIMUM && accuracy >= COMPLETION_ACCURACY)) return 'COMPLETED';
+  return 'IN_PROGRESS';
 }

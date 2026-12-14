@@ -1,16 +1,15 @@
+import { practiceQuestion } from '../lib/practiceQuestion.js';
+import { createHash } from 'node:crypto';
+import { calculateModuleStatus, MASTERY_MINIMUM } from '../services/moduleStatusService.js';
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth.js';
-import { calculateXp, hasAnsweredToday, updateUserXp, getLevelFromXp } from '../services/xpService.js';
+import { calculateXp, hasAnsweredToday, updateUserXp } from '../services/xpService.js';
 import { updateStreak, getStreak } from '../services/streakService.js';
 import { checkAndAwardAchievements } from '../services/achievementService.js';
 import { ensureUserExists } from '../services/userService.js';
 import prisma from '../lib/prisma.js';
 
 const router = Router();
-
-const MASTERY_THRESHOLD = 80; // 80% accuracy required
-const RECENT_WEIGHT = 0.6; // 60% weight on last 10 answers
-const OVERALL_WEIGHT = 0.4; // 40% weight on overall accuracy
 
 // Get user's overall progress
 router.get('/', requireAuth, async (req: Request, res: Response) => {
@@ -73,220 +72,101 @@ router.get('/', requireAuth, async (req: Request, res: Response) => {
   }
 });
 
-// Submit an answer
-router.post('/answer', requireAuth, async (req: Request, res: Response) => {
+// Serialize a player's awards. A retry after a lost response reuses the answer ID.
+router.post('/answer', requireAuth, async (req, res) => {
   try {
     const userId = req.auth!.userId;
-    const { questionId, answer, timeSpent } = req.body;
-
-    if (!questionId || answer === undefined) {
-      res.status(400).json({ error: 'questionId and answer are required' });
+    const { questionId, answer, timeSpent, attemptId } = req.body;
+    if (typeof questionId !== 'string' || typeof answer !== 'string' || !answer ||
+        (attemptId !== undefined && (typeof attemptId !== 'string' || !/^[\w-]{1,80}$/.test(attemptId))) ||
+        (timeSpent !== undefined && (!Number.isSafeInteger(timeSpent) || timeSpent < 0 || timeSpent > 2147483647))) {
+      res.status(400).json({ error: 'Invalid answer' });
       return;
     }
 
-    // Ensure user exists first (required for foreign key constraints)
+    const storedQuestion = await prisma.question.findUnique({ where: { id: questionId }, include: { module: true } });
+    if (!storedQuestion || storedQuestion.isPlacementTest) {
+      res.status(404).json({ error: 'Practice question not found' });
+      return;
+    }
+    const question = practiceQuestion(storedQuestion);
+    const content = question.content as { options?: string[]; players?: { name: string }[] };
+    const choices = question.type === 'HAND_COMPARE' ? ['hand1', 'hand2']
+      : question.type === 'PLAY_FOLD' ? ['Play', 'Fold']
+      : question.type === 'MULTIWAY_SHOWDOWN' ? content.players?.map(p => p.name)
+      : content.options;
+    if (!choices?.includes(answer)) {
+      res.status(400).json({ error: 'Choose an available answer' });
+      return;
+    }
+
     await ensureUserExists(userId);
+    const id = attemptId ? createHash('sha256').update(JSON.stringify([userId, attemptId])).digest('hex') : undefined;
+    const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      const stats = await tx.userStats.findUnique({ where: { userId } });
+      if ((stats?.totalXp ?? 0) < question.module.unlockRequirement) return { error: 'Module locked', status: 403 };
 
-    // Run remaining queries in parallel for speed
-    const [question, answeredToday, streakUpdate] = await Promise.all([
-      prisma.question.findUnique({
-        where: { id: questionId },
-        include: { module: true },
-      }),
-      hasAnsweredToday(prisma, userId),
-      updateStreak(prisma, userId),
-    ]);
+      const previous = id ? await tx.userAnswer.findUnique({ where: { id } }) : null;
+      if (previous && (previous.questionId !== questionId || previous.answer !== answer)) {
+        return { error: 'This attempt already has a different answer', status: 409 };
+      }
 
-    if (!question) {
-      res.status(404).json({ error: 'Question not found' });
-      return;
-    }
-
-    // Check if answer is correct
-    const isCorrect = answer.toString().toLowerCase() === question.correctAnswer.toLowerCase();
-
-    // Check if first answer today
-    const isFirstToday = !answeredToday;
-
-    // Calculate XP earned (only for correct answers)
-    let xpResult = { totalXp: 0, breakdown: { base: 0, difficultyBonus: 0, streakBonus: 0, dailyBonus: 0 } };
-    if (isCorrect) {
-      xpResult = calculateXp({
+      const isCorrect = answer.toLowerCase() === question.correctAnswer.toLowerCase();
+      const streak = previous ? await getStreak(tx, userId) : await updateStreak(tx, userId);
+      const xp = isCorrect ? calculateXp({
         difficulty: question.difficulty,
-        currentStreak: streakUpdate.currentStreak,
-        isFirstToday,
-        baseXp: question.xpValue,
-      });
-    }
+        currentStreak: streak.currentStreak,
+        isFirstToday: !await hasAnsweredToday(tx, userId),
+      }) : { totalXp: 0, breakdown: { base: 0, difficultyBonus: 0, streakBonus: 0, dailyBonus: 0 } };
+      const earned = previous?.xpEarned ?? xp.totalXp;
+      if (previous) xp.breakdown.dailyBonus = Math.max(0, earned - (xp.totalXp - xp.breakdown.dailyBonus));
 
-    // Use transaction for consistency
-    const result = await prisma.$transaction(async (tx) => {
-      // Record the answer
-      await tx.userAnswer.create({
-        data: {
-          userId,
-          questionId,
-          answer: answer.toString(),
-          isCorrect,
-          xpEarned: xpResult.totalXp,
-          timeSpent,
-        },
-      });
-
-      // Update user stats
-      await tx.userStats.upsert({
-        where: { userId },
-        create: {
-          userId,
-          totalXp: xpResult.totalXp,
-          level: 1,
-          totalQuestions: 1,
-          totalCorrect: isCorrect ? 1 : 0,
-        },
-        update: {
-          totalXp: { increment: xpResult.totalXp },
-          totalQuestions: { increment: 1 },
-          totalCorrect: { increment: isCorrect ? 1 : 0 },
-        },
-      });
-
-      // Get existing progress to check current status
-      const existingProgress = await tx.userProgress.findUnique({
-        where: {
-          userId_moduleId: { userId, moduleId: question.moduleId },
-        },
-      });
-
-      // Only set status to IN_PROGRESS if not already MASTERED
-      const progressStatus = existingProgress?.status === 'MASTERED'
-        ? 'MASTERED'
-        : 'IN_PROGRESS';
-
-      // Update module progress
+      const moduleId = question.moduleId;
+      const where = { userId_moduleId: { userId, moduleId } };
       const progress = await tx.userProgress.upsert({
-        where: {
-          userId_moduleId: { userId, moduleId: question.moduleId },
-        },
-        create: {
-          userId,
-          moduleId: question.moduleId,
-          status: 'IN_PROGRESS',
-          correctAnswers: isCorrect ? 1 : 0,
-          totalAnswers: 1,
-          currentStreak: isCorrect ? 1 : 0,
-          recentAnswers: JSON.stringify([isCorrect]),
-        },
-        update: {
-          status: progressStatus,
-          correctAnswers: { increment: isCorrect ? 1 : 0 },
-          totalAnswers: { increment: 1 },
+        where, create: { userId, moduleId, status: 'UNLOCKED' }, update: {},
+      });
+      let masteryBonus = 0;
+      if (!previous) {
+        await tx.userAnswer.create({ data: { id, userId, questionId, answer, timeSpent, isCorrect, xpEarned: earned } });
+        progress.totalAnswers++;
+        if (isCorrect) progress.correctAnswers++;
+        const status = calculateModuleStatus({ userProgress: progress, isUnlocked: true });
+        if (status === 'MASTERED' && progress.status !== 'MASTERED') masteryBonus = question.module.masteryXpBonus;
+        progress.status = status;
+        progress.masteryScore = progress.correctAnswers * 100 / progress.totalAnswers;
+        await tx.userProgress.update({ where, data: {
+          totalAnswers: progress.totalAnswers, correctAnswers: progress.correctAnswers,
+          status, masteryScore: progress.masteryScore,
           currentStreak: isCorrect ? { increment: 1 } : 0,
-        },
-      });
-
-      // Update recent answers array (keep last 10)
-      let recentAnswers: boolean[] = [];
-      try {
-        recentAnswers = JSON.parse(progress.recentAnswers as string);
-      } catch {
-        recentAnswers = [];
-      }
-      recentAnswers.push(isCorrect);
-      if (recentAnswers.length > 10) {
-        recentAnswers = recentAnswers.slice(-10);
+        } });
+        await updateUserXp(tx, userId, earned + masteryBonus);
+        await tx.userStats.update({ where: { userId }, data: {
+          totalQuestions: { increment: 1 }, totalCorrect: { increment: Number(isCorrect) },
+        } });
       }
 
-      // Calculate weighted mastery score
-      const overallAccuracy = progress.totalAnswers > 0
-        ? (progress.correctAnswers / progress.totalAnswers) * 100
-        : 0;
-      const recentAccuracy = recentAnswers.length > 0
-        ? (recentAnswers.filter(Boolean).length / recentAnswers.length) * 100
-        : 0;
-      const masteryScore = (overallAccuracy * OVERALL_WEIGHT) + (recentAccuracy * RECENT_WEIGHT);
-
-      // Check for mastery (80%+ weighted accuracy)
-      const achievedMastery =
-        masteryScore >= MASTERY_THRESHOLD &&
-        progress.status !== 'MASTERED';
-
-      const newStatus = achievedMastery ? 'MASTERED' : progress.status;
-
-      // Update mastery score and recent answers
-      await tx.userProgress.update({
-        where: { id: progress.id },
-        data: {
-          masteryScore,
-          recentAnswers: JSON.stringify(recentAnswers),
-          status: newStatus,
-        },
-      });
-
-      // If mastered, award bonus XP
-      if (achievedMastery) {
-        await tx.userStats.update({
-          where: { userId },
-          data: {
-            totalXp: { increment: question.module.masteryXpBonus },
-          },
-        });
-      }
-
+      const achievements = previous ? [] : await checkAndAwardAchievements(tx, userId);
+      const updated = await tx.userStats.findUniqueOrThrow({ where: { userId } });
       return {
-        progress,
-        masteryScore,
-        achievedMastery,
-        masteryBonus: achievedMastery ? question.module.masteryXpBonus : 0,
+        isCorrect, correctAnswer: question.correctAnswer, explanation: question.explanation,
+        xp: { earned, breakdown: xp.breakdown, masteryBonus, total: updated.totalXp },
+        streak: {
+          current: streak.currentStreak, freezeUsed: 'freezeUsed' in streak && streak.freezeUsed,
+          newFreezeEarned: 'newFreezeEarned' in streak && streak.newFreezeEarned,
+        },
+        moduleProgress: {
+          status: progress.status, masteryScore: progress.masteryScore, achievedMastery: masteryBonus > 0,
+          questionsAnswered: progress.totalAnswers,
+          questionsToMastery: Math.max(0, MASTERY_MINIMUM - progress.totalAnswers),
+        },
+        levelUp: updated.level > (stats?.level ?? 1) ? { newLevel: updated.level } : null,
+        achievements,
       };
     });
-
-    // Get updated stats for level calculation (include in same query batch)
-    const updatedStats = await prisma.userStats.findUnique({
-      where: { userId },
-    });
-
-    const currentTotalXp = (updatedStats?.totalXp || 0) + result.masteryBonus;
-    const newLevel = getLevelFromXp(currentTotalXp);
-    const leveledUp = newLevel > (updatedStats?.level || 1);
-
-    // Update level if needed (don't await - not critical for response)
-    if (leveledUp) {
-      prisma.userStats.update({
-        where: { userId },
-        data: { level: newLevel },
-      }).catch(err => console.error('Failed to update level:', err));
-    }
-
-    // Check for achievements in background (don't block response)
-    // Users will see new achievements on achievements page or next answer
-    checkAndAwardAchievements(prisma, userId).catch(err =>
-      console.error('Failed to check achievements:', err)
-    );
-
-    res.json({
-      isCorrect,
-      correctAnswer: question.correctAnswer,
-      explanation: question.explanation,
-      xp: {
-        earned: xpResult.totalXp,
-        breakdown: xpResult.breakdown,
-        masteryBonus: result.masteryBonus,
-        total: currentTotalXp,
-      },
-      streak: {
-        current: streakUpdate.currentStreak,
-        freezeUsed: streakUpdate.freezeUsed,
-        newFreezeEarned: streakUpdate.newFreezeEarned,
-      },
-      moduleProgress: {
-        masteryScore: result.masteryScore,
-        achievedMastery: result.achievedMastery,
-        questionsAnswered: result.progress.totalAnswers + 1,
-        questionsToMastery: 0, // No minimum questions required anymore
-      },
-      levelUp: leveledUp ? { newLevel } : null,
-      achievements: [], // Achievements processed in background
-    });
+    if ('error' in result) res.status(result.status!).json({ error: result.error });
+    else res.json(result);
   } catch (error) {
     console.error('Error submitting answer:', error);
     res.status(500).json({ error: 'Failed to submit answer' });
@@ -298,8 +178,6 @@ router.post('/complete-session', requireAuth, async (req: Request, res: Response
   try {
     const userId = req.auth!.userId;
     const { moduleSlug, correctCount, totalCount } = req.body;
-
-    console.log('Complete session called:', { moduleSlug, correctCount, totalCount });
 
     if (!moduleSlug || correctCount === undefined || totalCount === undefined) {
       res.status(400).json({ error: 'moduleSlug, correctCount, and totalCount are required' });
@@ -328,29 +206,9 @@ router.post('/complete-session', requireAuth, async (req: Request, res: Response
       return;
     }
 
-    // Don't downgrade from MASTERED
-    if (progress.status === 'MASTERED') {
-      res.json({ status: 'MASTERED', message: 'Already mastered' });
-      return;
-    }
-
-    // Calculate session accuracy
+    // Practice writes already committed. A client summary cannot grant a milestone.
+    const newStatus = progress.status;
     const sessionAccuracy = totalCount > 0 ? (correctCount / totalCount) * 100 : 0;
-
-    // Determine new status based on session performance
-    // COMPLETED if >=50% correct, otherwise stays IN_PROGRESS
-    let newStatus = progress.status;
-    if (sessionAccuracy >= 50) {
-      newStatus = 'COMPLETED';
-    }
-
-    // Update progress
-    await prisma.userProgress.update({
-      where: { id: progress.id },
-      data: { status: newStatus },
-    });
-
-    console.log('Session completed:', { moduleSlug, oldStatus: progress.status, newStatus, sessionAccuracy });
 
     res.json({
       status: newStatus,

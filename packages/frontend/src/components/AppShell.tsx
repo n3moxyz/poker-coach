@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { UserButton } from '@clerk/clerk-react';
 import Home from 'lucide-react/dist/esm/icons/home';
@@ -29,6 +29,7 @@ const navItems = [
 export default function AppShell({ children }: AppShellProps) {
   const location = useLocation();
   const { data: progress } = useProgress();
+  useEffect(() => { window.scrollTo({ top: 0, behavior: 'instant' }); }, [location.pathname]);
 
   return (
     <div className="min-h-screen bg-background">
@@ -76,7 +77,7 @@ export default function AppShell({ children }: AppShellProps) {
       <main className="container mx-auto px-4 py-6 overflow-x-hidden">{children}</main>
 
       {/* Bottom navigation (mobile) */}
-      <nav className="fixed bottom-0 left-0 right-0 md:hidden border-t border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 pb-safe">
+      <nav className="fixed z-40 bottom-0 left-0 right-0 md:hidden border-t border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 pb-safe">
         <div className="flex items-center justify-evenly h-16 px-1">
           {navItems.map((item) => {
             const isActive = location.pathname === item.path;
@@ -84,6 +85,7 @@ export default function AppShell({ children }: AppShellProps) {
             return (
               <Link
                 key={item.path}
+                aria-label={item.label}
                 to={item.path}
                 className={cn(
                   'flex flex-col items-center justify-center gap-0.5 min-w-0 flex-1 py-2 transition-colors',
@@ -97,7 +99,7 @@ export default function AppShell({ children }: AppShellProps) {
                 )}
               >
                 <item.icon className={cn('w-5 h-5 flex-shrink-0', isPlay && !isActive && 'drop-shadow-[0_0_4px_rgba(255,215,0,0.4)]')} />
-                <span className={cn('text-[10px] truncate max-w-full', isPlay && 'font-bold')}>{item.label}</span>
+                <span className={cn('text-[10px] truncate max-w-full', isPlay && 'font-bold')}>{({ Dashboard: 'Home', Modules: 'Learn', Achievements: 'Awards', Leaderboard: 'Ranks' } as Record<string,string>)[item.label] ?? item.label}</span>
               </Link>
             );
           })}
@@ -105,7 +107,7 @@ export default function AppShell({ children }: AppShellProps) {
       </nav>
 
       {/* Side navigation (desktop) */}
-      <aside className="hidden md:block fixed left-0 top-16 bottom-0 w-64 border-r border-border bg-background/50 p-4">
+      <aside className="hidden md:block fixed overflow-y-auto left-0 top-16 bottom-0 w-64 border-r border-border bg-background/50 p-4">
         <nav className="space-y-2">
           {navItems.map((item) => {
             const isActive = location.pathname === item.path;

@@ -12,9 +12,6 @@ import { mentalGameQuestions } from './questions/mental-game';
 
 const prisma = new PrismaClient();
 
-// Minimum question count before triggering re-seed (old pool had ~91)
-const QUESTION_POOL_THRESHOLD = 200;
-
 async function main() {
   console.log('🌱 Seeding database...');
 
@@ -22,36 +19,14 @@ async function main() {
   const existingModules = await prisma.module.count();
   const existingQuestions = await prisma.question.count();
 
-  // Case 1: Existing DB with small question pool → re-seed questions only
-  if (existingModules > 0 && existingQuestions < QUESTION_POOL_THRESHOLD) {
-    console.log(`📦 Found ${existingQuestions} questions (below ${QUESTION_POOL_THRESHOLD}). Expanding question pool...`);
-    await reseedQuestions();
-    await seedGameAchievements();
-    console.log('🎰 Question pool expansion complete!');
-    return;
-  }
-
-  // Case 2: Fully seeded DB → skip
-  if (existingUsers > 0 && existingModules > 0) {
-    console.log(`⏭️  Skipping seed - database already has ${existingUsers} users, ${existingModules} modules, ${existingQuestions} questions`);
-    console.log('   To force reseed, run: npx prisma migrate reset');
-    // Still check game achievements (they use upsert pattern)
+  // A partial database needs deliberate repair. Never erase player history during setup.
+  if (existingModules || existingQuestions || existingUsers) {
+    if (existingModules !== 10 || existingQuestions < 395) {
+      throw new Error('Incomplete curriculum. Use a fresh local database or restore a backup. No data deleted.');
+    }
     await seedGameAchievements();
     return;
   }
-
-  // Case 3: Fresh database → full seed
-  console.log('📦 Fresh database detected, running full seed...');
-
-  await prisma.userAnswer.deleteMany();
-  await prisma.userAchievement.deleteMany();
-  await prisma.userProgress.deleteMany();
-  await prisma.userStreak.deleteMany();
-  await prisma.userStats.deleteMany();
-  await prisma.user.deleteMany();
-  await prisma.question.deleteMany();
-  await prisma.module.deleteMany();
-  await prisma.achievement.deleteMany();
 
   // Create modules - 10 module curriculum
   const modules = await Promise.all([
@@ -419,23 +394,6 @@ async function seedAllQuestions(modules: { id: string; slug: string }[]) {
   totalQuestions += placementTestQuestions.length;
 
   console.log(`✅ Created ${totalQuestions} questions (${totalQuestions - placementTestQuestions.length} module + ${placementTestQuestions.length} placement test)`);
-}
-
-async function reseedQuestions() {
-  // Delete existing non-placement-test questions only
-  // Keep user answers intact — they reference question IDs but old questions are being replaced
-  // UserAnswer has onDelete: Cascade from Question, so we need to handle this carefully
-  console.log('🗑️  Clearing old questions...');
-
-  // Delete user answers first (they reference old question IDs)
-  await prisma.userAnswer.deleteMany();
-  // Delete all questions (both regular and placement test)
-  await prisma.question.deleteMany();
-
-  console.log('📝 Re-seeding expanded question pool...');
-
-  const modules = await prisma.module.findMany();
-  await seedAllQuestions(modules);
 }
 
 async function seedGameAchievements() {

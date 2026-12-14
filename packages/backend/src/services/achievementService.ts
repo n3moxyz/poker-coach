@@ -1,4 +1,5 @@
-import { PrismaClient, Achievement } from '@prisma/client';
+import { updateUserXp } from './xpService.js';
+import { Prisma, Achievement } from '@prisma/client';
 
 interface AchievementCondition {
   type: string;
@@ -58,7 +59,7 @@ function checkCondition(condition: AchievementCondition, context: UserContext): 
 }
 
 export async function checkAndAwardAchievements(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<Achievement[]> {
   // Get user's current state
@@ -151,12 +152,7 @@ export async function checkAndAwardAchievements(
 
       // Award XP bonus
       if (achievement.xpReward > 0) {
-        await prisma.userStats.update({
-          where: { userId },
-          data: {
-            totalXp: { increment: achievement.xpReward },
-          },
-        });
+        await updateUserXp(prisma, userId, achievement.xpReward);
       }
 
       newlyUnlocked.push(achievement);
@@ -167,7 +163,7 @@ export async function checkAndAwardAchievements(
 }
 
 export async function getUserAchievements(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   userId: string
 ): Promise<{
   unlocked: (Achievement & { unlockedAt: Date })[];
