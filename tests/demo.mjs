@@ -52,7 +52,11 @@ await build({
       if (id.endsWith('/src/index.css')) return code.replace(/^@import url\('https:.*$/m, '');
     },
   }],
-  resolve: { alias: { '@clerk/clerk-react': resolve('../../tests/demo-user.jsx') } },
+  resolve: {
+    // Resolve the fixture's JSX runtime from the frontend package.
+    dedupe: ['react', 'react-dom'],
+    alias: { '@clerk/clerk-react': resolve('../../tests/demo-user.jsx') },
+  },
   define: {
     'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify('demo'),
     'import.meta.env.VITE_DEMO_USER': JSON.stringify(userId),

@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { version } from './package.json';
+import manifest from './package.json' with { type: 'json' };
 
 export default defineConfig({
   plugins: [
@@ -9,13 +9,13 @@ export default defineConfig({
     {
       name: 'release-version',
       transformIndexHtml: () => [
-        { tag: 'meta', attrs: { name: 'app-version', content: version }, injectTo: 'head' },
+        { tag: 'meta', attrs: { name: 'app-version', content: manifest.version }, injectTo: 'head' },
       ],
     },
   ],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   // Optimize icon library imports for smaller bundles
@@ -23,13 +23,14 @@ export default defineConfig({
     include: ['lucide-react'],
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        // Manual chunk splitting for better caching
-        manualChunks: {
-          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-ui': ['lucide-react', 'clsx', 'tailwind-merge'],
-          'vendor-query': ['@tanstack/react-query'],
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules\/(react|react-dom|react-router|react-router-dom)\// },
+            { name: 'vendor-ui', test: /node_modules\/(lucide-react|clsx|tailwind-merge)\// },
+            { name: 'vendor-query', test: /node_modules\/@tanstack\/(react-query|query-core)\// },
+          ],
         },
       },
     },

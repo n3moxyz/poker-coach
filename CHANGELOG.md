@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 · 15 December 2026
+
+- Upgrade Vite and its React plugin to remove the remaining development dependency advisories.
+- Preserve vendor bundles and load the demo's JSX runtime from the frontend package.
+
 ## 1.1.0 · 15 December 2026
 
 - Add a disposable local demo with a synthetic player and free coaching.
