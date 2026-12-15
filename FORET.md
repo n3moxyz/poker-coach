@@ -699,3 +699,7 @@ Saving a response used to leave rewards out of sync with the dashboard. See [pra
 React Router 7 keeps the existing BrowserRouter and URL structure. The browser test checks direct module links, browser history, fallback redirects and practice restarts. The frontend app-version meta tag and API health response use the respective package versions. Keep them in sync.
 
 Older installations have a mislabeled straight flush. The practice API normalizes that exact deal before it displays or scores it. The stored question and earlier scores stay intact.
+
+### Vite 8 builds
+
+The frontend uses Rolldown groups for React, UI and query libraries. The old object form of manualChunks failed during the build. The isolated demo also needs React deduplication because its JSX fixture lives outside the frontend package. Check both the normal build and the demo journey after build-tool updates.
