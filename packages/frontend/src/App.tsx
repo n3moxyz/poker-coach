@@ -113,6 +113,10 @@ function SignInPage() {
           }}
           routing="hash"
         />
+        <div className="mt-3 text-center text-sm text-muted-foreground">
+          <p>Signed-in players can see your profile name and photo on the leaderboard.</p>
+          <a href="/privacy.html" className="inline-flex items-center min-h-11 text-gold underline underline-offset-4">Privacy policy</a>
+        </div>
       </div>
     </main>
   );

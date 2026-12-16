@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 · 16 December 2026
+
+- Remind players who use Apple private relay to verify a backup email without blocking lessons.
+- Explain leaderboard visibility and link to the public privacy policy before and after sign-in.
+
 ## 1.2.0 · 16 December 2026
 
 - Simplify sign-in, onboarding, lesson navigation, table setup and hand reviews.

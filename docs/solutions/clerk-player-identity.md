@@ -14,3 +14,19 @@ Clerk gives each imported user a new subject. PokerCoach stores the original ID 
 If verification fails, restore the prior matching key pair and frontend deployment. Retain both Clerk instances and the links. Reconcile any players who joined during the switch before retrying. Never rewrite player rows or reset the database to fix sign-in.
 
 The API accepts production sessions from the PokerCoach Clerk issuer and site only. Unknown new subjects keep their own IDs. The browser uses the synced player ID for drafts. Never accept a player ID from the browser to select somebody’s progress.
+
+## Apple private relay accounts
+
+An imported address marked verified does not prove that a new sender can deliver sign-in codes. Clerk does not copy social connections during import. A different Apple developer team may receive a different Apple identifier and relay address.
+
+1. Compare the complete source and destination Clerk rosters. Include people who signed in but never finished the first player sync.
+2. Keep Apple sign-in on the original instance. A returning player opens **Open profile** on the dashboard or placement welcome screen.
+3. The player selects **Add email address** and verifies an inbox they control. Keep the original Apple connection and relay address.
+4. Check the source account again through the Clerk backend. Require a verified, non-relay address. Exclude test aliases. Check for a collision on either instance.
+5. Attach the verified address only to the destination account whose external ID matches the original subject. Keep the original primary address. Never merge by email.
+6. Confirm the player can sign in with the backup address on the production account portal. Check the production user ID and external ID again.
+7. Repeat the roster check, including new sign-ups, before switching. Stop on any missing, conflicting or unverified account. Keep users on the original instance until all have a working sign-in method.
+
+The reminder is informational. It does not write email addresses to the player database, change sign-in methods or authorize a migration. Never use a development token to authenticate a production session.
+
+See [Clerk’s import limits](https://clerk.com/docs/guides/development/migrating/clerk-to-clerk), [Apple sign-in credentials](https://clerk.com/docs/guides/configure/auth-strategies/social-connections/apple) and [Apple’s relay rules](https://developer.apple.com/help/account/capabilities/configure-private-email-relay-service/).

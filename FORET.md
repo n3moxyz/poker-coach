@@ -717,3 +717,9 @@ Placement and practice share LearningQuestion. The saved review uses the questio
 The table stores starting stacks, antes and actions. The replay reconstructs each street from the recorded amounts. Old hands can lack starting stacks, so the replay omits those values. The summary separates hand XP from achievement XP. Strategy grades are coaching estimates. Equity estimates use random hands, with opponents counted at the player’s decision.
 
 Use the isolated browser journey, curriculum, identity and gameplay tests in [README](README.md). The new gameplay tests cover side pots, odd chips, late turns, rebuys, blind changes and tournament endings.
+
+### Production sign-in preparation and deployment
+
+Players with an Apple private relay address see a reminder to verify another email in Clerk. Placement and practice stay available. A verified backup clears the reminder. The [migration checks](docs/solutions/clerk-player-identity.md) still require proof of access on the destination account. The public privacy page works without loading Clerk.
+
+The old GitHub hook sent requests to an unreachable management port. The dedicated HTTPS route forwards signed repository events to Coolify. [Verify a deployment](docs/solutions/github-deployment.md) against the API revision before announcing a release.
