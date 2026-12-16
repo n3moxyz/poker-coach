@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { cn } from '@/lib/utils';
 import Minus from 'lucide-react/dist/esm/icons/minus';
 import Plus from 'lucide-react/dist/esm/icons/plus';
-import { useFirstHandTooltips } from '@/hooks/useOnboarding';
+
 
 interface ActionBarProps {
   canCheck: boolean;
@@ -37,7 +37,7 @@ export default function ActionBar({
   onRaise,
   onAllIn,
 }: ActionBarProps) {
-  const { showTooltips } = useFirstHandTooltips();
+
   const isBet = currentBet === 0;
   const raiseLabel = isBet ? 'Bet' : 'Raise';
   const [raiseAmount, setRaiseAmount] = useState(minRaise);
@@ -46,7 +46,12 @@ export default function ActionBar({
   const [editValue, setEditValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const controls = useRef<HTMLDivElement>(null);
   const step = 1;
+
+  useEffect(() => {
+    if (showRaiseSlider) controls.current?.scrollIntoView({ block: 'nearest' });
+  }, [showRaiseSlider]);
 
   // Reset raise amount when minRaise changes
   useEffect(() => {
@@ -66,7 +71,7 @@ export default function ActionBar({
   // Keyboard shortcuts
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (disabled) return;
+      if (disabled || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.target instanceof HTMLInputElement) return;
 
       switch (e.key.toLowerCase()) {
@@ -81,8 +86,10 @@ export default function ActionBar({
           if (canRaise) setShowRaiseSlider((s) => !s);
           break;
         case 'enter':
+          if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement) return;
           if (showRaiseSlider && canRaise) {
-            onRaise(raiseAmount);
+            e.preventDefault();
+            if (raiseAmount === maxRaise) onAllIn(); else onRaise(raiseAmount);
             setShowRaiseSlider(false);
           }
           break;
@@ -91,7 +98,7 @@ export default function ActionBar({
           break;
       }
     },
-    [disabled, canCheck, canCall, canRaise, onFold, onCheck, onCall, onRaise, raiseAmount, showRaiseSlider]
+    [disabled, canCheck, canCall, canRaise, onFold, onCheck, onCall, onRaise, onAllIn, maxRaise, raiseAmount, showRaiseSlider]
   );
 
   useEffect(() => {
@@ -132,10 +139,10 @@ export default function ActionBar({
     { label: '1/2 Pot', amount: Math.max(minRaise, Math.floor(currentBet + potAfterCall * 0.5)) },
     { label: 'Pot', amount: Math.max(minRaise, Math.floor(currentBet + potAfterCall)) },
     { label: 'All-In', amount: maxRaise },
-  ].filter((p) => p.amount <= maxRaise);
+  ].filter(p => p.label === 'All-In' || (p.amount < maxRaise && (p.label === 'Min' || p.amount > minRaise)));
 
   return (
-    <div className="space-y-3">
+    <div ref={controls} className="space-y-3">
       {/* Raise slider */}
       {showRaiseSlider && canRaise && (
         <div className="card bg-background-secondary space-y-3">
@@ -149,13 +156,13 @@ export default function ActionBar({
               value={raiseAmount}
               onChange={(e) => setRaiseAmount(Number(e.target.value))}
               aria-label="Raise amount"
-              className="flex-1 min-w-[100px] accent-gold"
+              className="flex-1 min-w-[90px] h-11 accent-gold"
             />
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 ml-auto">
               <button
                 onClick={() => adjustAmount(-step)}
                 aria-label="Decrease bet"
-                className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center rounded bg-background-tertiary border border-border text-muted-foreground hover:text-white hover:border-gold/50 transition-colors"
+                className="w-11 h-11 flex items-center justify-center rounded bg-background-tertiary border border-border text-muted-foreground hover:text-white hover:border-gold/50 transition-colors"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -178,12 +185,12 @@ export default function ActionBar({
                     }
                   }}
                   aria-label="Bet amount"
-                  className="w-14 bg-background-tertiary border border-gold/50 rounded px-1 py-0.5 text-gold text-sm text-center font-bold focus:ring-2 focus:ring-gold/50"
+                  className="w-16 h-11 bg-background-tertiary border border-gold/50 rounded px-1 py-0.5 text-gold text-sm text-center font-bold focus:ring-2 focus:ring-gold/50"
                 />
               ) : (
                 <button
                   onClick={startEditing}
-                  className="text-lg font-bold text-gold min-w-[3rem] text-center cursor-text hover:underline"
+                  className="text-lg font-bold text-gold min-h-11 min-w-[3rem] text-center cursor-text hover:underline"
                 >
                   ${raiseAmount}
                 </button>
@@ -192,7 +199,7 @@ export default function ActionBar({
               <button
                 onClick={() => adjustAmount(step)}
                 aria-label="Increase bet"
-                className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center rounded bg-background-tertiary border border-border text-muted-foreground hover:text-white hover:border-gold/50 transition-colors"
+                className="w-11 h-11 flex items-center justify-center rounded bg-background-tertiary border border-border text-muted-foreground hover:text-white hover:border-gold/50 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -200,13 +207,14 @@ export default function ActionBar({
           </div>
 
           {/* Preset buttons */}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {potSizeRaises.map((preset) => (
               <button
                 key={preset.label}
+                aria-pressed={raiseAmount === preset.amount}
                 onClick={() => setRaiseAmount(preset.amount)}
                 className={cn(
-                  'flex-1 py-1.5 text-xs rounded border transition-colors',
+                  'flex-1 min-w-11 min-h-11 py-1.5 text-xs rounded border transition-colors',
                   raiseAmount === preset.amount
                     ? 'border-gold bg-gold/10 text-gold'
                     : 'border-border bg-background-tertiary text-muted-foreground hover:text-white'
@@ -221,26 +229,19 @@ export default function ActionBar({
             onClick={handleRaiseConfirm}
             className="w-full btn-primary py-2 font-medium"
           >
-            {raiseLabel} to ${raiseAmount} [Enter]
+            {raiseLabel} to ${raiseAmount} <kbd className="hidden sm:inline text-xs">Enter</kbd>
           </button>
         </div>
       )}
 
-      {/* First-hand hint */}
-      {showTooltips && (
-        <p className="text-xs text-gold/70 text-center mb-2 animate-fade-in">
-          Your turn — check, bet, or fold based on your hand strength
-        </p>
-      )}
-
       {/* Action buttons */}
-      <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
+      <div className="flex gap-2 sm:gap-3">
         {/* Fold */}
         <button
           onClick={onFold}
           disabled={disabled}
           className={cn(
-            'flex-1 py-3 rounded-lg font-semibold transition-all border-2',
+            'flex-1 py-3 rounded-xl font-semibold text-sm sm:text-base transition-colors border',
             'bg-red-500/10 border-red-500/30 text-red-400',
             'hover:bg-red-500/20 hover:border-red-500/50',
             'disabled:opacity-40 disabled:cursor-not-allowed'
@@ -256,7 +257,7 @@ export default function ActionBar({
             onClick={onCheck}
             disabled={disabled}
             className={cn(
-              'flex-1 py-3 rounded-lg font-semibold transition-all border-2',
+              'flex-1 py-3 rounded-xl font-semibold text-sm sm:text-base transition-colors border',
               'bg-blue-500/10 border-blue-500/30 text-blue-400',
               'hover:bg-blue-500/20 hover:border-blue-500/50',
               'disabled:opacity-40 disabled:cursor-not-allowed'
@@ -270,7 +271,7 @@ export default function ActionBar({
             onClick={onCall}
             disabled={disabled}
             className={cn(
-              'flex-1 py-3 rounded-lg font-semibold transition-all border-2',
+              'flex-1 py-3 rounded-xl font-semibold text-sm sm:text-base transition-colors border',
               'bg-blue-500/10 border-blue-500/30 text-blue-400',
               'hover:bg-blue-500/20 hover:border-blue-500/50',
               'disabled:opacity-40 disabled:cursor-not-allowed'
@@ -286,10 +287,10 @@ export default function ActionBar({
           <button
             onClick={() => setShowRaiseSlider((s) => !s)}
             disabled={disabled}
-            aria-label="Toggle raise slider"
+            aria-label={showRaiseSlider ? "Cancel raise" : "Toggle raise slider"}
             aria-expanded={showRaiseSlider}
             className={cn(
-              'flex-1 py-3 rounded-lg font-semibold transition-all border-2',
+              'flex-1 py-3 rounded-xl font-semibold text-sm sm:text-base transition-colors border',
               showRaiseSlider
                 ? 'bg-green-500/20 border-green-500/50 text-green-400'
                 : 'bg-green-500/10 border-green-500/30 text-green-400',
@@ -297,7 +298,7 @@ export default function ActionBar({
               'disabled:opacity-40 disabled:cursor-not-allowed'
             )}
           >
-            {raiseLabel}
+            {showRaiseSlider ? 'Cancel' : raiseLabel}
             <kbd className="hidden sm:inline ml-1 text-[10px] opacity-50 font-mono">R</kbd>
           </button>
         )}

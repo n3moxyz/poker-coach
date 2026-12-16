@@ -100,7 +100,7 @@ interface StreetEquities {
 export function useStreetEquities(
   heroCards: string[] | undefined,
   allCommunityCards: string[] | undefined,
-  numOpponents: number,
+  numOpponents: number | number[],
   enabled = true
 ): { equities: StreetEquities; isComputing: boolean } {
   const [equities, setEquities] = useState<StreetEquities>({
@@ -123,7 +123,7 @@ export function useStreetEquities(
   }, [allCommunityCards?.join(',')]);
 
   useEffect(() => {
-    if (!enabled || !heroCards || heroCards.length !== 2 || !boards || numOpponents < 1) {
+    if (!enabled || !heroCards || heroCards.length !== 2 || !boards || typeof numOpponents === "number" && numOpponents < 1) {
       setEquities({ preflop: null, flop: null, turn: null, river: null });
       setIsComputing(false);
       return;
@@ -163,7 +163,9 @@ export function useStreetEquities(
       }
     };
 
-    for (const street of streets) {
+    for (const [index, street] of streets.entries()) {
+      const opponents = typeof numOpponents === "number" ? numOpponents : numOpponents[index];
+      if (!opponents) continue;
       const board = boards[street];
       if (board === null) continue; // hand didn't reach this street
 
@@ -178,7 +180,7 @@ export function useStreetEquities(
         id,
         heroCards,
         communityCards: board,
-        numOpponents,
+        numOpponents: opponents,
         iterations,
       });
     }
@@ -192,7 +194,7 @@ export function useStreetEquities(
     enabled,
     heroCards?.[0], heroCards?.[1],
     boards,
-    numOpponents,
+    String(numOpponents),
   ]);
 
   // Cleanup worker on unmount

@@ -9,6 +9,8 @@ import CoachingPanel from '@/components/game/CoachingPanel';
 import HandSummary from '@/components/game/HandSummary';
 import RebuyModal from '@/components/game/RebuyModal';
 import TournamentResults from '@/components/game/TournamentResults';
+import { letterGrade } from '@/lib/coaching';
+import { minimumRaiseTo } from '@/lib/tableRules';
 import { evaluateHand } from '@/lib/poker';
 import { isSoundEnabled, toggleSound } from '@/lib/sounds';
 import Volume2 from 'lucide-react/dist/esm/icons/volume-2';
@@ -65,43 +67,47 @@ export default function PlayVsAI() {
 
   const { isSignedIn } = useAuth();
   const [soundOn, setSoundOn] = useState(isSoundEnabled);
-  const [lastXpEarned, setLastXpEarned] = useState<number | null>(null);
+  const lastXpEarned = handHistory[handHistory.length - 1]?.savedXp;
   const [showCompactResult, setShowCompactResult] = useState(false);
   const [foldChoice, setFoldChoice] = useState<'pending' | null>(null);
   const autoAdvanceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const completeHand = useCompleteHand();
   const xpSubmittedRef = useRef<string | null>(null);
 
+  useEffect(() => {
+    if (phase === 'showdown' || phase === 'setup' || phase === 'preflop') {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+  }, [phase, totalHandsPlayed]);
+
   // Reset fold choice on phase change
   useEffect(() => {
     setFoldChoice(null);
   }, [phase]);
 
-  const recordXp = ({ xpEarned }: { xpEarned: number }) => {
-    setLastXpEarned(xpEarned);
-    addSessionXp(xpEarned);
+  const recordXp = ({ xpEarned, achievements }: { xpEarned: number; achievements: { xpReward: number }[] }) => {
+    const handId = handHistory[handHistory.length - 1]?.id;
+    if (handId) addSessionXp(handId, xpEarned, achievements.reduce((sum, award) => sum + award.xpReward, 0));
   };
 
   // Submit hand for XP when showdown is reached
   useEffect(() => {
     if (phase !== 'showdown') {
       xpSubmittedRef.current = null;
-      setLastXpEarned(null);
+      completeHand.reset();
       return;
     }
 
     const lastHand = handHistory[handHistory.length - 1];
-    if (!lastHand || xpSubmittedRef.current === lastHand.id) return;
+    if (!lastHand || lastHand.savedXp !== undefined || xpSubmittedRef.current === lastHand.id) return;
     xpSubmittedRef.current = lastHand.id;
 
     const humanPlayer = lastHand.players.find((p) => p.id === 'human');
     // Convert coaching grade (Good/Okay/Mistake) → letter grade (A/B/C/D/F) for backend
     const score = lastHand.grade.score;
-    const letterGrade = score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 50 ? 'C' : score >= 30 ? 'D' : 'F';
-
     completeHand.mutate(
       {
-        playerCount: config.playerCount,
+        playerCount: lastHand.players.length,
         difficulty: config.difficulty.toUpperCase(),
         smallBlind: config.smallBlind,
         bigBlind: config.bigBlind,
@@ -111,7 +117,7 @@ export default function PlayVsAI() {
             ? lastHand.winners.length > 1 ? 'SPLIT' : 'WON'
             : 'LOST',
         chipsDelta: humanPlayer?.chipDelta || 0,
-        overallGrade: letterGrade,
+        overallGrade: letterGrade(score),
       },
       { onSuccess: recordXp }
     );
@@ -119,7 +125,7 @@ export default function PlayVsAI() {
 
   // Handle auto-advance when review is off
   useEffect(() => {
-    if (phase !== 'showdown' || config.showHandReview || completeHand.isError || completeHand.isPending || tournamentFinished || needsRebuy) {
+    if (phase !== 'showdown' || lastXpEarned == null || config.showHandReview || completeHand.isError || completeHand.isPending || tournamentFinished || needsRebuy) {
       if (autoAdvanceTimer.current) {
         clearTimeout(autoAdvanceTimer.current);
         autoAdvanceTimer.current = null;
@@ -139,16 +145,13 @@ export default function PlayVsAI() {
         clearTimeout(autoAdvanceTimer.current);
       }
     };
-  }, [phase, config.showHandReview, completeHand.isError, completeHand.isPending, tournamentFinished, needsRebuy]);
+  }, [phase, lastXpEarned, config.showHandReview, completeHand.isError, completeHand.isPending, tournamentFinished, needsRebuy]);
 
   function advanceToNextHand() {
     if (autoAdvanceTimer.current) {
       clearTimeout(autoAdvanceTimer.current);
       autoAdvanceTimer.current = null;
     }
-    useGameStore.setState((s) => ({
-      dealerIndex: (s.dealerIndex + 1) % s.players.length,
-    }));
     newHand();
   }
 
@@ -174,24 +177,19 @@ export default function PlayVsAI() {
     const level = currentBlindLevel + 1;
     const blindInfo = BLIND_SCHEDULE[Math.min(currentBlindLevel, BLIND_SCHEDULE.length - 1)];
     const remaining = players.filter((p) => p.chips > 0).length;
-    return `${handNum} | Level ${level} ($${blindInfo.smallBlind}/$${blindInfo.bigBlind}) | ${remaining} players left`;
+    return `${handNum} | Level ${level} ($${blindInfo.smallBlind}/$${blindInfo.bigBlind}) | ${remaining} player${remaining === 1 ? '' : 's'} left`;
   }, [totalHandsPlayed, config.gameMode, config.startingChips, players, rebuyCount, currentBlindLevel]);
 
   // Average grade across all hands this session
   function getAverageGrade(): string {
     if (handHistory.length === 0) return '-';
     const total = handHistory.reduce((sum, h) => sum + h.grade.score, 0);
-    const avg = total / handHistory.length;
-    if (avg >= 80) return 'A';
-    if (avg >= 60) return 'B';
-    if (avg >= 40) return 'C';
-    if (avg >= 20) return 'D';
-    return 'F';
+    return letterGrade(total / handHistory.length);
   }
 
   if (phase === 'setup') {
     return (
-      <div className="md:ml-64 pb-20 md:pb-6">
+      <div>
         <GameSetup
           config={config}
           onUpdateConfig={updateConfig}
@@ -201,12 +199,27 @@ export default function PlayVsAI() {
     );
   }
 
+  if (phase === 'summary') {
+    return (
+      <div className="max-w-lg mx-auto card text-center space-y-4">
+        <h1 className="font-display text-2xl">Session complete</h1>
+        <p>All chips played. Rebuys are off for this table.</p>
+        <p>{getSessionContext()} · +{sessionXpEarned} XP</p>
+        <button className="btn-primary w-full" onClick={resetGame}>Back to Menu</button>
+      </div>
+    );
+  }
+
   // Tournament finished
   if (tournamentFinished && tournamentPlacement !== null) {
     return (
-      <div className="md:ml-64 pb-20 md:pb-6">
+      <div>
         <TournamentResults
           placement={tournamentPlacement}
+          tied={(() => {
+            const stacks = handHistory[handHistory.length - 1]?.startingChips;
+            return !!stacks && tournamentPlacement > 1 && players.some(p => !p.isHuman && !p.chips && stacks[p.id] === stacks.human);
+          })()}
           totalPlayers={config.playerCount}
           totalHandsPlayed={totalHandsPlayed}
           blindLevelReached={currentBlindLevel}
@@ -227,7 +240,7 @@ export default function PlayVsAI() {
   // Rebuy modal (cash game)
   if (needsRebuy) {
     return (
-      <div className="md:ml-64 pb-20 md:pb-6">
+      <div>
         <RebuyModal
           startingChips={config.startingChips}
           rebuyCount={rebuyCount}
@@ -243,20 +256,26 @@ export default function PlayVsAI() {
   if (phase === 'showdown') {
     const lastHand = handHistory[handHistory.length - 1];
 
+    const busted = players.some(p => p.isHuman && !p.chips);
+    const finished = config.gameMode === 'tournament' && (busted || players.filter(p => p.chips > 0).length <= 1);
+    const nextLabel = finished ? 'See results' : config.gameMode === 'cash-game' && busted
+      ? (config.rebuyEnabled ? 'Rebuy options' : 'End session') : 'Play Again';
+
     // Compact result strip (review OFF)
     if (showCompactResult && lastHand) {
       const humanPlayer = lastHand.players.find((p) => p.id === 'human');
       const won = lastHand.winners.includes('You');
+      const folded = lastHand.actions.some(a => a.playerId === 'human' && a.action === 'fold');
       const chipDelta = humanPlayer?.chipDelta || 0;
 
       return (
-        <div className="md:ml-64 pb-20 md:pb-6 space-y-4">
+        <div className="max-w-3xl mx-auto space-y-4">
           <button
             onClick={() => {
               setShowCompactResult(false);
               advanceToNextHand();
             }}
-            className="w-full card border-2 border-border py-4 flex items-center justify-center gap-4 hover:border-gold/30 transition-colors cursor-pointer"
+            className="w-full card py-4 flex flex-wrap items-center justify-center gap-3 hover:border-gold/30 transition-colors cursor-pointer"
           >
             <span className={cn(
               'text-sm font-bold px-2 py-0.5 rounded',
@@ -267,7 +286,7 @@ export default function PlayVsAI() {
               {lastHand.grade.score}/100
             </span>
             <span className={cn('font-semibold', won ? 'text-gold' : 'text-red-400')}>
-              {won ? 'Won' : 'Lost'}
+              {folded ? 'Folded' : won ? (lastHand.winners.length > 1 ? 'Shared pot' : 'Won') : 'Lost'}
             </span>
             <span className={cn('text-sm', chipDelta >= 0 ? 'text-green-400' : 'text-red-400')}>
               {chipDelta >= 0 ? '+' : ''}{chipDelta} chips
@@ -277,7 +296,7 @@ export default function PlayVsAI() {
                 +{lastXpEarned} XP
               </span>
             )}
-            <span className="text-xs text-muted-foreground ml-2">Click or wait...</span>
+            <span className="text-xs text-muted-foreground ml-2">{nextLabel === 'Play Again' ? 'Next hand' : nextLabel} in 3s</span>
           </button>
         </div>
       );
@@ -286,7 +305,7 @@ export default function PlayVsAI() {
     // Full hand summary (review ON)
     if (lastHand) {
       return (
-        <div className="md:ml-64 pb-20 md:pb-6">
+        <div>
           {completeHand.isError && (
             <div role="alert" className="card mb-3 text-center">
               <p>We couldn’t confirm this hand.</p>
@@ -296,11 +315,17 @@ export default function PlayVsAI() {
             </div>
           )}
           <HandSummary
+            key={lastHand.id}
+            nextLabel={nextLabel}
+            saving={completeHand.isPending}
+            saveFailed={completeHand.isError}
             record={lastHand}
             xpEarned={lastXpEarned}
             sessionContext={getSessionContext()}
             onPlayAgain={advanceToNextHand}
-            onBackToMenu={resetGame}
+            onBackToMenu={() => {
+              if (!completeHand.isError || window.confirm('Leave without confirming this hand? You can check History before playing again.')) resetGame();
+            }}
             isSignedIn={!!isSignedIn}
           />
         </div>
@@ -311,12 +336,13 @@ export default function PlayVsAI() {
   // Game is active (preflop/flop/turn/river)
   const humanPlayer = players.find((p) => p.isHuman);
   const isHumanTurn = humanPlayer && players[activePlayerIndex]?.isHuman && !isProcessingAI;
-  const toCall = humanPlayer ? currentBet - humanPlayer.currentBet : 0;
+  const toCall = humanPlayer ? Math.min(humanPlayer.chips, currentBet - humanPlayer.currentBet) : 0;
   const canCheck = isHumanTurn && toCall === 0;
   const canCall = isHumanTurn && toCall > 0;
-  const minRaise = currentBet + config.bigBlind;
   const maxRaise = humanPlayer ? humanPlayer.currentBet + humanPlayer.chips : 0;
-  const canRaise = isHumanTurn && humanPlayer && humanPlayer.chips > toCall;
+  const minRaise = Math.min(maxRaise, minimumRaiseTo(handActions, phase, config.bigBlind));
+  const canRaise = isHumanTurn && humanPlayer && humanPlayer.chips > toCall &&
+    players.some(p => !p.isHuman && !p.hasFolded && !p.isAllIn);
 
   // Evaluate human hand for display
   const humanHandName = getHumanHandName(humanPlayer, communityCards);
@@ -327,12 +353,12 @@ export default function PlayVsAI() {
     smallBlind: config.smallBlind,
     bigBlind: config.bigBlind,
     ante: BLIND_SCHEDULE[Math.min(currentBlindLevel, BLIND_SCHEDULE.length - 1)]?.ante || 0,
-    handsUntilNextLevel: config.handsPerLevel - handsAtCurrentLevel,
-    playersRemaining: players.filter((p) => p.chips > 0).length,
+    handsUntilNextLevel: currentBlindLevel === config.blindSchedule.length - 1 ? -1 : config.handsPerLevel - handsAtCurrentLevel,
+    playersRemaining: players.length,
   } : undefined;
 
   return (
-    <div className="md:ml-64 pb-20 md:pb-6 space-y-4">
+    <div className="max-w-3xl mx-auto space-y-4">
       {/* Phase indicator */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-3 flex-wrap">
@@ -341,7 +367,7 @@ export default function PlayVsAI() {
             <span className="text-sm text-gold">{humanHandName}</span>
           )}
         </div>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <div className="flex items-center flex-wrap gap-x-1 sm:gap-x-2 text-sm text-muted-foreground">
           <span>Hand #{totalHandsPlayed}</span>
           {isProcessingAI && (
             <span className="animate-pulse text-yellow-400">AI thinking...</span>
@@ -349,27 +375,31 @@ export default function PlayVsAI() {
           <button
             onClick={handleToggleReview}
             className={cn(
-              'p-2 rounded hover:bg-white/10 transition-colors',
-              config.showHandReview ? 'text-gold' : 'text-gray-600'
+              'min-w-11 min-h-11 inline-grid place-items-center rounded hover:bg-white/10 transition-colors',
+              config.showHandReview ? 'text-gold' : 'text-slate-400'
             )}
+            aria-pressed={config.showHandReview}
+            aria-label="Hand review"
             title={config.showHandReview ? 'Hand review ON' : 'Hand review OFF'}
           >
             <ClipboardList className="w-4 h-4" />
           </button>
           <button
             onClick={() => setSoundOn(toggleSound())}
-            className="p-2 rounded hover:bg-white/10 transition-colors"
+            className="min-w-11 min-h-11 inline-grid place-items-center rounded hover:bg-white/10 transition-colors"
+            aria-pressed={soundOn}
+            aria-label={soundOn ? 'Mute sounds' : 'Enable sounds'}
             title={soundOn ? 'Mute sounds' : 'Enable sounds'}
           >
             {soundOn
               ? <Volume2 className="w-4 h-4 text-gray-400" />
-              : <VolumeX className="w-4 h-4 text-gray-600" />
+              : <VolumeX className="w-4 h-4 text-slate-400" />
             }
           </button>
           <button
-            onClick={resetGame}
-            className="p-2 rounded hover:bg-red-500/20 transition-colors"
-            title="Exit to setup"
+            onClick={() => { if (window.confirm('Leave this table? The current hand will be discarded.')) resetGame(); }}
+            className="min-w-11 min-h-11 inline-grid place-items-center rounded hover:bg-red-500/20 transition-colors"
+            aria-label="Exit to setup" title="Exit to setup"
           >
             <LogOut className="w-4 h-4 text-red-400" />
           </button>
@@ -388,8 +418,6 @@ export default function PlayVsAI() {
         tournamentInfo={tournamentInfo}
       />
 
-      {/* Coaching feedback — shows all feedbacks, latest highlighted */}
-      <CoachingPanel feedbacks={feedbacks} />
 
       {/* Action Bar */}
       {isHumanTurn && humanPlayer && !foldChoice && (
@@ -413,8 +441,8 @@ export default function PlayVsAI() {
 
       {/* Fold choice prompt */}
       {foldChoice === 'pending' && (
-        <div className="flex items-center justify-center gap-3 py-3">
-          <span className="text-sm text-muted-foreground">You folded.</span>
+        <div className="flex flex-wrap items-center justify-center gap-2 py-2">
+          <span className="text-sm text-muted-foreground">Fold this hand?</span>
           <button
             onClick={() => {
               setFoldChoice(null);
@@ -433,16 +461,17 @@ export default function PlayVsAI() {
           >
             Skip to review
           </button>
+          <button className="btn-secondary px-4 py-2 text-sm" onClick={() => setFoldChoice(null)}>Cancel</button>
         </div>
       )}
 
+      <CoachingPanel feedbacks={feedbacks} />
+
       {/* Waiting indicator when it's not human's turn */}
-      {!isHumanTurn && phase !== 'showdown' && phase !== 'summary' && (
+      {!isHumanTurn && (
         <div className="text-center py-4">
           <div className="text-muted-foreground text-sm animate-pulse">
-            {isProcessingAI
-              ? `${players[activePlayerIndex]?.name || 'AI'} is thinking...`
-              : 'Waiting...'}
+            {players[activePlayerIndex]?.name || 'Opponent'} is thinking…
           </div>
         </div>
       )}

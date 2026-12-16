@@ -1,182 +1,103 @@
-import { Fragment, useState } from 'react';
-import Info from 'lucide-react/dist/esm/icons/info';
+import { Fragment, useRef, useState, type KeyboardEvent } from 'react';
 import { cn } from '@/lib/utils';
 import {
-  GRID,
-  RANKS,
-  TIER_COLORS,
-  POSITION_LABELS,
-  isOpenable,
-  type Position,
-  type CellData,
+  GRID, RANKS, TIER_COLORS, POSITION_LABELS, isOpenable, type Position, type CellData,
 } from '@/lib/rangeData';
-import { HandTier } from '@/lib/preflopRanges';
 
 const POSITIONS: Position[] = ['early', 'middle', 'late', 'blind'];
 
 export default function RangeMatrix() {
-  const [selectedPosition, setSelectedPosition] = useState<Position | null>(null);
-  const [hoveredCell, setHoveredCell] = useState<CellData | null>(null);
+  const [position, setPosition] = useState<Position | null>(null);
+  const [selected, setSelected] = useState<CellData | null>(null);
+  const [hovered, setHovered] = useState<CellData | null>(null);
+  const chart = useRef<HTMLDivElement>(null);
+  const hand = hovered ?? selected;
+
+  function move(event: KeyboardEvent, row: number, column: number) {
+    const end = RANKS.length - 1;
+    const targets: Record<string, number[]> = {
+      ArrowUp: [row - 1, column], ArrowDown: [row + 1, column],
+      ArrowLeft: [row, column - 1], ArrowRight: [row, column + 1],
+      Home: [row, 0], End: [row, end],
+    };
+    const target = targets[event.key];
+    if (!target) return;
+    event.preventDefault();
+    const next = GRID[target[0]]?.[target[1]];
+    if (!next) return;
+    const button = chart.current?.querySelector<HTMLButtonElement>(`[data-hand="${next.label}"]`);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 
   return (
-    <div className="md:ml-64 pb-20 md:pb-6">
-      {/* Header */}
-      <div className="mb-4">
-        <h1 className="text-2xl font-bold text-white mb-1 font-display tracking-tight">Preflop Ranges</h1>
-        <p className="text-sm text-muted-foreground">
-          All 169 starting hands by tier. Select a position to see which hands to open.
-        </p>
-      </div>
-
-      {/* Position selector */}
-      <div className="flex gap-2 mb-4">
-        {POSITIONS.map((pos) => (
-          <button
-            key={pos}
-            onClick={() => setSelectedPosition(selectedPosition === pos ? null : pos)}
-            className={cn(
-              'flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-colors',
-              selectedPosition === pos
-                ? 'bg-gold text-background'
-                : 'bg-background-secondary text-muted-foreground hover:text-white hover:bg-background-tertiary'
-            )}
-          >
-            {POSITION_LABELS[pos]}
-          </button>
-        ))}
-      </div>
-
-      {/* Hovered cell info */}
-      <div className="h-8 mb-2 flex items-center gap-2 text-sm">
-        {hoveredCell ? (
-          <>
-            <span className="text-white font-medium">{hoveredCell.label}</span>
-            <span className={cn(
-              'px-2 py-0.5 rounded text-xs font-medium',
-              TIER_COLORS[hoveredCell.tier].bg,
-              TIER_COLORS[hoveredCell.tier].text,
-            )}>
-              {TIER_COLORS[hoveredCell.tier].label}
-            </span>
-            <span className="text-muted-foreground">
-              {hoveredCell.pair ? 'Pair' : hoveredCell.suited ? 'Suited' : 'Offsuit'}
-            </span>
-            {selectedPosition && (
-              <span className={cn(
-                'text-xs font-medium',
-                isOpenable(hoveredCell.tier, selectedPosition) ? 'text-green-400' : 'text-red-400'
-              )}>
-                {isOpenable(hoveredCell.tier, selectedPosition) ? 'Open' : 'Fold'}
-              </span>
-            )}
-          </>
-        ) : (
-          <span className="text-muted-foreground flex items-center gap-1">
-            <Info className="w-4 h-4" />
-            Hover or tap a cell for details
-          </span>
-        )}
-      </div>
-
-      {/* 13x13 Grid */}
-      <div className="overflow-x-auto">
-        <div className="inline-grid grid-cols-[auto_repeat(13,1fr)] gap-px min-w-[340px] w-full max-w-[600px]">
-          {/* Header row */}
-          <div />
-          {RANKS.map((rank) => (
-            <div
-              key={`h-${rank}`}
-              className="text-center text-[10px] sm:text-xs text-muted-foreground font-medium py-1"
-            >
-              {rank}
+    <section className="max-w-5xl mx-auto">
+      <h1 className="page-title">Preflop Ranges</h1>
+      <p className="page-subtitle">Choose your seat to see which hands to raise when everyone before you has folded.</p>
+      <div className="grid xl:grid-cols-[minmax(0,640px)_1fr] gap-6 xl:gap-10 mt-5">
+        <div className="min-w-0 max-w-[640px]">
+          <div role="group" aria-label="Position" className="grid grid-cols-4 gap-1">
+            {POSITIONS.map(pos => (
+              <button key={pos} aria-pressed={position === pos}
+                onClick={() => setPosition(position === pos ? null : pos)}
+                className={cn('min-h-11 rounded-lg text-sm font-medium transition-colors',
+                  position === pos ? 'bg-gold text-background' : 'bg-background-tertiary hover:bg-felt')}>
+                {POSITION_LABELS[pos]}
+              </button>
+            ))}
+          </div>
+          <div role="status" className="sticky top-0 z-10 min-h-14 flex flex-wrap items-center gap-x-3 text-sm bg-background">
+            {hand ? <>
+              <strong className="font-mono text-lg">{hand.label}</strong>
+              <span>{hand.pair ? 'Pair' : hand.suited ? 'Suited' : 'Offsuit'}</span>
+              <span className="text-muted-foreground">{TIER_COLORS[hand.tier].label}</span>
+              {position && (isOpenable(hand.tier, position)
+                ? <strong className="text-emerald-300">Open</strong> : <strong className="text-rose-300">Fold</strong>)}
+            </> : <p className="text-muted-foreground">
+              <span className="hidden min-[704px]:inline">Select a hand or use the arrow keys to explore.</span>
+              <span className="min-[704px]:hidden">Swipe across the chart. Tap a hand.</span>
+            </p>}
+          </div>
+          <div className="overflow-x-auto pb-2" ref={chart} onPointerLeave={() => setHovered(null)}>
+            <div className="grid min-w-[610px] grid-cols-[24px_repeat(13,minmax(0,1fr))] gap-px text-center text-xs font-mono">
+              <div />
+              {RANKS.map(rank => <span key={rank} className="pb-2 text-muted-foreground">{rank}</span>)}
+              {GRID.map((row, i) => (
+                <Fragment key={i}>
+                  <span className="sticky left-0 bg-background grid place-items-center text-muted-foreground">{RANKS[i]}</span>
+                  {row.map((cell, j) => {
+                    const tier = TIER_COLORS[cell.tier];
+                    const fold = position && !isOpenable(cell.tier, position);
+                    return (
+                      <button key={cell.label} data-hand={cell.label}
+                        aria-pressed={selected === cell} tabIndex={cell === (selected ?? GRID[0][0]) ? 0 : -1}
+                        onPointerEnter={e => { if (e.pointerType === 'mouse') setHovered(cell); }}
+                        onFocus={() => { setHovered(null); setSelected(cell); }}
+                        onClick={() => setSelected(cell)} onKeyDown={e => move(e, i, j)}
+                        className={cn('aspect-square rounded scroll-ml-7 scroll-mt-16 scroll-mb-20 font-medium',
+                          fold ? 'text-slate-400 bg-background-secondary' : [tier.bg, tier.text],
+                          cell === hand && 'ring-2 ring-inset ring-white underline underline-offset-4')}>
+                        {cell.label}
+                      </button>
+                    );
+                  })}
+                </Fragment>
+              ))}
             </div>
-          ))}
-
-          {/* Grid rows */}
-          {GRID.map((row, rowIdx) => (
-            <Fragment key={`row-${rowIdx}`}>
-              {/* Row label */}
-              <div
-                className="flex items-center justify-center text-[10px] sm:text-xs text-muted-foreground font-medium pr-1"
-              >
-                {RANKS[rowIdx]}
-              </div>
-
-              {/* Cells */}
-              {row.map((cell, colIdx) => {
-                const dimmed = selectedPosition && !isOpenable(cell.tier, selectedPosition);
-                const tierStyle = TIER_COLORS[cell.tier];
-
-                return (
-                  <button
-                    key={`${rowIdx}-${colIdx}`}
-                    className={cn(
-                      'aspect-square min-h-[28px] sm:min-h-0 flex items-center justify-center rounded-[3px] sm:rounded text-[8px] sm:text-[11px] font-medium transition-all cursor-pointer border border-transparent',
-                      tierStyle.bg,
-                      tierStyle.text,
-                      dimmed && 'opacity-15',
-                      !dimmed && 'hover:ring-1 hover:ring-gold hover:z-10',
-                      cell.pair && 'ring-1 ring-white/20',
-                    )}
-                    onMouseEnter={() => setHoveredCell(cell)}
-                    onMouseLeave={() => setHoveredCell(null)}
-                    onFocus={() => setHoveredCell(cell)}
-                    onBlur={() => setHoveredCell(null)}
-                  >
-                    {cell.label}
-                  </button>
-                );
-              })}
-            </Fragment>
-          ))}
+          </div>
         </div>
+        <aside className="text-sm text-muted-foreground space-y-4 max-w-prose">
+          <h2 className="text-lg font-semibold text-white">Reading the chart</h2>
+          <p>Pairs run diagonally. Above them, AKs means ace and king of the same suit. Below them, AKo means different suits. T means ten.</p>
+          <ul className="flex flex-wrap gap-3 xl:grid">
+            {Object.values(TIER_COLORS).map(tier => <li key={tier.label} className="flex items-center gap-2">
+              <span className={cn('size-4 rounded', tier.bg)} />{tier.label}
+            </li>)}
+          </ul>
+          <p>With a seat selected, raise the colored hands and fold the gray ones. Select the same seat again to clear it.</p>
+          <p>Blind means the small blind here. These beginner ranges assume no previous raises or calls.</p>
+        </aside>
       </div>
-
-      {/* Legend */}
-      <div className="mt-6 p-4 rounded-xl bg-background-secondary border border-border">
-        <h3 className="text-sm font-medium text-muted-foreground mb-3">Legend</h3>
-        <div className="flex flex-wrap gap-3 text-sm mb-3">
-          {([HandTier.PREMIUM, HandTier.STRONG, HandTier.PLAYABLE, HandTier.MARGINAL, HandTier.TRASH] as const).map(
-            (tier) => (
-              <div key={tier} className="flex items-center gap-1.5">
-                <div className={cn('w-4 h-4 rounded', TIER_COLORS[tier].bg)} />
-                <span className="text-muted-foreground">{TIER_COLORS[tier].label}</span>
-              </div>
-            ),
-          )}
-        </div>
-        <div className="text-xs text-muted-foreground space-y-1">
-          <p>Upper-right = suited hands (e.g. AKs) | Diagonal = pairs | Lower-left = offsuit (e.g. AKo)</p>
-          {selectedPosition && (
-            <p>
-              Dimmed hands are folds from <span className="text-gold">{POSITION_LABELS[selectedPosition]}</span> position.
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* Position guide */}
-      <div className="mt-4 p-4 rounded-xl bg-background-secondary border border-border">
-        <h3 className="text-sm font-medium text-muted-foreground mb-3">Position Guide</h3>
-        <div className="grid grid-cols-2 gap-2 text-sm">
-          <div>
-            <span className="text-white font-medium">Early</span>
-            <span className="text-muted-foreground"> — Premium + Strong</span>
-          </div>
-          <div>
-            <span className="text-white font-medium">Middle</span>
-            <span className="text-muted-foreground"> — + Playable</span>
-          </div>
-          <div>
-            <span className="text-white font-medium">Late</span>
-            <span className="text-muted-foreground"> — + Marginal</span>
-          </div>
-          <div>
-            <span className="text-white font-medium">Blind</span>
-            <span className="text-muted-foreground"> — Premium to Playable</span>
-          </div>
-        </div>
-      </div>
-    </div>
+    </section>
   );
 }

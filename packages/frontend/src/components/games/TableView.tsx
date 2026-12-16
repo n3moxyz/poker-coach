@@ -42,10 +42,10 @@ export default function TableView({
   };
 
   const stateStyles = {
-    default: 'border-gray-700 bg-gray-800/50',
-    selected: 'border-gold bg-gold/10 ring-2 ring-gold/50',
-    correct: 'border-green-500 bg-green-500/10 ring-2 ring-green-500/50',
-    incorrect: 'border-red-500 bg-red-500/10 ring-2 ring-red-500/50',
+    default: 'border-white/20 bg-white/[.04]',
+    selected: 'border-gold bg-gold/10',
+    correct: 'border-emerald-400 bg-emerald-400/10',
+    incorrect: 'border-rose-400 bg-rose-400/10',
   };
 
   return (
@@ -67,14 +67,14 @@ export default function TableView({
                 disabled={disabled}
                 className={cn(
                   'relative',
-                  'transition-all duration-200',
-                  isClickable && !disabled && 'hover:scale-105 cursor-pointer',
+                  'rounded-lg',
+                  isClickable && !disabled && 'hover:bg-white/10 cursor-pointer',
                   disabled && 'cursor-default'
                 )}
               >
                 <div
                   className={cn(
-                    'flex flex-col items-center gap-1 p-2 sm:p-3 rounded-lg border-2 transition-colors',
+                    'flex flex-col items-center gap-1 p-2 sm:p-3 rounded-lg border transition-colors',
                     stateStyles[state]
                   )}
                 >
@@ -84,10 +84,10 @@ export default function TableView({
                   {/* Player Name */}
                   <span className={cn(
                     'text-xs sm:text-sm font-medium px-2 py-0.5 rounded',
-                    state === 'correct' && 'text-green-400',
-                    state === 'incorrect' && 'text-red-400',
+                    state === 'correct' && 'text-emerald-200',
+                    state === 'incorrect' && 'text-rose-200',
                     state === 'selected' && 'text-gold',
-                    state === 'default' && 'text-gray-300'
+                    state === 'default' && 'text-white'
                   )}>
                     {player.name}
                     {state === 'correct' && ' ✓'}

@@ -75,11 +75,11 @@ export function isOpenable(tier: HandTier, position: Position): boolean {
 }
 
 export const TIER_COLORS: Record<HandTier, { bg: string; text: string; label: string }> = {
-  [HandTier.PREMIUM]: { bg: 'bg-yellow-500/80', text: 'text-yellow-900', label: 'Premium' },
-  [HandTier.STRONG]: { bg: 'bg-green-500/70', text: 'text-green-950', label: 'Strong' },
-  [HandTier.PLAYABLE]: { bg: 'bg-blue-500/60', text: 'text-blue-950', label: 'Playable' },
-  [HandTier.MARGINAL]: { bg: 'bg-amber-400/50', text: 'text-amber-950', label: 'Marginal' },
-  [HandTier.TRASH]: { bg: 'bg-gray-700/40', text: 'text-gray-400', label: 'Trash' },
+  [HandTier.PREMIUM]: { bg: 'bg-gold', text: 'text-background', label: 'Premium' },
+  [HandTier.STRONG]: { bg: 'bg-emerald-300', text: 'text-green-950', label: 'Strong' },
+  [HandTier.PLAYABLE]: { bg: 'bg-sky-300', text: 'text-blue-950', label: 'Playable' },
+  [HandTier.MARGINAL]: { bg: 'bg-orange-300', text: 'text-amber-950', label: 'Marginal' },
+  [HandTier.TRASH]: { bg: 'bg-background-tertiary', text: 'text-slate-300', label: 'Weak' },
 };
 
 export const POSITION_LABELS: Record<Position, string> = {

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { cn } from '@/lib/utils';
 import { type HandRecord } from '@/stores/gameStore';
 import {
@@ -6,6 +6,7 @@ import {
   getPhases,
   getFirstIndexForPhase,
 } from '@/lib/replayEngine';
+import { stringToCard } from '@/lib/poker';
 import { useEquity } from '@/hooks/useEquity';
 import GameTable from './GameTable';
 import EquityBar from './EquityBar';
@@ -46,30 +47,12 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
   const state = reconstructReplayState(record, actionIndex);
   const phases = getPhases(record.actions);
 
-  // Convert replay state to GameTable-compatible format
-  const tablePlayers = state.players.map((p) => ({
-    id: p.id,
-    name: p.name,
-    chips: p.chips,
-    cards: p.cards.map((c) => {
-      const rank = c.slice(0, -1);
-      const suitChar = c.slice(-1);
-      const suitMap: Record<string, string> = { h: 'hearts', d: 'diamonds', c: 'clubs', s: 'spades' };
-      return { rank, suit: suitMap[suitChar] || suitChar };
-    }),
-    currentBet: p.currentBet,
-    hasFolded: p.hasFolded,
-    isAllIn: p.isAllIn,
-    isHuman: p.isHuman,
-    aiProfile: undefined,
-  }));
-
-  const communityCards = state.communityCards.map((c) => {
-    const rank = c.slice(0, -1);
-    const suitChar = c.slice(-1);
-    const suitMap: Record<string, string> = { h: 'hearts', d: 'diamonds', c: 'clubs', s: 'spades' };
-    return { rank, suit: suitMap[suitChar] || suitChar };
-  });
+  const tablePlayers = state.players.map(p => ({ ...p, cards: p.cards.map(stringToCard) }));
+  const communityCards = state.communityCards.map(stringToCard);
+  const firstBlind = record.actions.find(a => a.action === 'post-blind');
+  const smallBlind = record.players.findIndex(p => p.id === firstBlind?.playerId);
+  const dealer = record.dealerIndex ?? (smallBlind < 0 ? 0 :
+    (smallBlind + tablePlayers.length - (tablePlayers.length === 2 ? 0 : 1)) % tablePlayers.length);
 
   // Build handActions for GameTable's last-action display (only up to current index)
   const visibleActions = actionIndex >= 0 ? record.actions.slice(0, actionIndex + 1) : [];
@@ -77,19 +60,21 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
   // Monte Carlo equity for the current replay state
   const humanPlayer = record.players.find((p) => p.id === 'human');
   const heroCards = humanPlayer?.cards;
-  const visibleBoard = useMemo(() => state.communityCards, [state.communityCards.join(',')]);
-  const numOpponents = record.players.length - 1;
+  const numOpponents = state.players.filter(p => !p.isHuman && !p.hasFolded).length;
   const humanFolded = state.players.find((p) => p.isHuman)?.hasFolded ?? false;
   const { equity, isComputing: equityComputing } = useEquity(
     heroCards,
-    visibleBoard,
+    state.communityCards,
     numOpponents,
-    !humanFolded
+    !humanFolded && actionIndex < totalActions - 1
   );
 
   // Current action description
   const currentAction = state.currentAction;
-  const actionDesc = currentAction
+  const actor = state.players.find(p => p.id === currentAction?.playerId);
+  const actionDesc = currentAction?.action === 'raise' && actor
+    ? `${actor.name} raises to $${actor.currentBet}`
+    : currentAction
     ? `${currentAction.playerName} ${ACTION_LABELS[currentAction.action] || currentAction.action}${
         currentAction.amount > 0 && currentAction.action !== 'fold' && currentAction.action !== 'check'
           ? ` $${currentAction.amount}`
@@ -98,9 +83,14 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
     : 'Hand start';
 
   // Find coaching feedback for the current action (human actions only)
-  const currentFeedback = currentAction && currentAction.playerId === 'human'
-    ? record.feedbacks.find((fb) => fb.phase === currentAction.phase)
+  const currentFeedback = currentAction && currentAction.playerId === 'human' && currentAction.action !== 'post-blind'
+    ? record.feedbacks[visibleActions.filter(a => a.playerId === 'human' && a.action !== 'post-blind').length - 1]
     : null;
+
+  const togglePlay = useCallback(() => {
+    if (actionIndex >= totalActions - 1) setActionIndex(-1);
+    setIsPlaying(p => !p);
+  }, [actionIndex, totalActions]);
 
   // Auto-play
   useEffect(() => {
@@ -119,7 +109,7 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
   // Keyboard shortcuts
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return;
+      if (e.target instanceof HTMLInputElement && e.key !== 'Escape') return;
       switch (e.key) {
         case 'ArrowLeft':
           e.preventDefault();
@@ -132,15 +122,16 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
           setActionIndex((i) => Math.min(totalActions - 1, i + 1));
           break;
         case ' ':
+          if (e.target instanceof HTMLButtonElement) return;
           e.preventDefault();
-          setIsPlaying((p) => !p);
+          togglePlay();
           break;
         case 'Escape':
           onClose();
           break;
       }
     },
-    [totalActions, onClose]
+    [totalActions, onClose, togglePlay]
   );
 
   useEffect(() => {
@@ -173,9 +164,13 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
       }
     };
 
+    const trigger = document.activeElement;
     document.addEventListener('keydown', trapFocus);
     firstEl?.focus();
-    return () => document.removeEventListener('keydown', trapFocus);
+    return () => {
+      document.removeEventListener('keydown', trapFocus);
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
   }, []);
 
   const goToPhase = (phase: string) => {
@@ -193,28 +188,29 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
       role="dialog"
       aria-modal="true"
       aria-labelledby="replay-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-4"
     >
-      <div className="bg-background border border-border rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+      <div className="bg-background border border-border rounded-2xl w-full max-w-3xl max-h-[94dvh] overflow-y-auto overscroll-contain">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-border">
+        <div className="flex items-center justify-between sticky top-0 z-40 bg-background px-4 py-2 border-b border-border">
           <h2 id="replay-title" className="text-lg font-bold text-white">Hand Replay</h2>
           <button
             onClick={onClose}
             aria-label="Close hand replay"
-            className="p-2.5 rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors"
+            className="size-11 shrink-0 grid place-items-center rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Game Table */}
-        <div className="px-4 pt-2">
+        <div className="px-2 sm:px-4 pt-2">
           <GameTable
-            players={tablePlayers as any}
-            communityCards={communityCards as any}
+            players={tablePlayers}
+            communityCards={communityCards}
             pot={state.pot}
-            dealerIndex={0}
+            dealerIndex={dealer}
+            hideStacks={!record.startingChips}
             activePlayerIndex={-1}
             phase={state.phase}
             handActions={visibleActions}
@@ -223,13 +219,14 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
         </div>
 
         {/* Street tabs */}
-        <div className="flex gap-1 px-4 pt-2">
+        <div className="flex gap-1 flex-wrap px-3 pt-2">
           {phases.map((phase) => (
             <button
               key={phase}
+              aria-pressed={state.phase === phase}
               onClick={() => goToPhase(phase)}
               className={cn(
-                'px-3 py-1.5 rounded text-xs font-medium transition-colors',
+                'min-h-11 min-w-11 px-2 py-1.5 rounded text-xs font-medium transition-colors',
                 state.phase === phase
                   ? 'bg-gold/20 text-gold border border-gold/30'
                   : 'bg-background-tertiary text-muted-foreground hover:text-white'
@@ -251,12 +248,12 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
               }}
               disabled={actionIndex <= -1}
               aria-label="Previous action"
-              className="p-2.5 rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors disabled:opacity-30"
+              className="size-11 shrink-0 grid place-items-center rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors disabled:opacity-30"
             >
               <ChevronLeft className="w-5 h-5" />
             </button>
 
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <input
                 type="range"
                 min={-1}
@@ -267,7 +264,7 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
                   setActionIndex(Number(e.target.value));
                 }}
                 aria-label="Replay progress"
-                className="w-full accent-gold"
+                className="w-full min-w-0 h-11 accent-gold"
               />
               <div className="text-center text-xs text-muted-foreground mt-1">
                 {actionIndex + 2} / {totalActions + 1}
@@ -281,7 +278,7 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
               }}
               disabled={actionIndex >= totalActions - 1}
               aria-label="Next action"
-              className="p-2.5 rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors disabled:opacity-30"
+              className="size-11 shrink-0 grid place-items-center rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors disabled:opacity-30"
             >
               <ChevronRight className="w-5 h-5" />
             </button>
@@ -290,25 +287,30 @@ export default function HandReplayModal({ record, onClose }: HandReplayModalProp
           {/* Action description + play controls */}
           <div className="flex items-center gap-3">
             <button
-              onClick={() => setIsPlaying((p) => !p)}
+              onClick={togglePlay}
               aria-label={isPlaying ? 'Pause replay' : 'Play replay'}
-              className="p-2.5 rounded-lg bg-gold/10 border border-gold/30 text-gold hover:bg-gold/20 transition-colors"
+              className="size-11 shrink-0 grid place-items-center rounded-lg bg-gold/10 border border-gold/30 text-gold hover:bg-gold/20 transition-colors"
             >
               {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>
             <button
               onClick={reset}
               aria-label="Reset to start"
-              className="p-2.5 rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors"
+              className="size-11 shrink-0 grid place-items-center rounded-lg hover:bg-background-secondary text-muted-foreground hover:text-white transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
             <div className="flex-1 text-sm text-white">{actionDesc}</div>
           </div>
 
+          {actionIndex === totalActions - 1 && (
+            <p className="text-sm text-gold" role="status">
+              {record.winners.join(' & ')} {record.winners.length > 1 ? 'shared' : 'won'} the ${record.pot} pot
+            </p>
+          )}
           {/* Equity bar */}
-          {(equity != null || equityComputing) && !humanFolded && (
-            <EquityBar equity={equity} isComputing={equityComputing} label="Your Equity" size="md" />
+          {(equity != null || equityComputing) && !humanFolded && numOpponents > 0 && actionIndex < totalActions - 1 && (
+            <EquityBar equity={equity} isComputing={equityComputing} label={`Equity vs ${numOpponents} random hand${numOpponents > 1 ? "s" : ""}`} size="md" />
           )}
 
           {/* Coaching feedback for current human action */}

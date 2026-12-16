@@ -1,19 +1,8 @@
-import { useState, useMemo } from 'react';
-import Users from 'lucide-react/dist/esm/icons/users';
-import Coins from 'lucide-react/dist/esm/icons/coins';
-import Brain from 'lucide-react/dist/esm/icons/brain';
-import Layers from 'lucide-react/dist/esm/icons/layers';
-import Minus from 'lucide-react/dist/esm/icons/minus';
-import Plus from 'lucide-react/dist/esm/icons/plus';
-import BookOpen from 'lucide-react/dist/esm/icons/book-open';
-import Trophy from 'lucide-react/dist/esm/icons/trophy';
-import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down';
-import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up';
-import Zap from 'lucide-react/dist/esm/icons/zap';
+import { useState } from 'react';
+import { Check, ChevronDown, Minus, Plus, Spade } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { type AIDifficulty } from '@/lib/aiOpponents';
-import { type GameConfig, type GameMode, BLIND_SCHEDULE, TOURNAMENT_SPEEDS } from '@/stores/gameStore';
-import { COMMON_SPOTS, CATEGORY_STYLES } from '@/lib/commonSpots';
+import { type GameConfig, type GameMode, TOURNAMENT_SPEEDS } from '@/stores/gameStore';
+import { COMMON_SPOTS, type CommonSpot } from '@/lib/commonSpots';
 
 interface GameSetupProps {
   config: GameConfig;
@@ -21,515 +10,289 @@ interface GameSetupProps {
   onStart: () => void;
 }
 
-const BLIND_PRESETS = [
-  { label: '$1/$2', small: 1, big: 2 },
-  { label: '$2/$5', small: 2, big: 5 },
-  { label: '$5/$10', small: 5, big: 10 },
-];
+const modes = {
+  'hand-by-hand': { label: 'Practice', description: 'Start each hand with a fresh stack.' },
+  'cash-game': { label: 'Cash Game', description: 'Carry your chips into the next hand.' },
+  tournament: { label: 'Tournament', description: 'Blinds rise until one player has all the chips.' },
+};
+const difficulties = {
+  easy: { label: 'Easy', description: 'Predictable opponents who rarely bluff.' },
+  medium: { label: 'Medium', description: 'Opponents adjust their bets to their seat.' },
+  hard: { label: 'Hard', description: 'Opponents mix strong bets with bluffs.' },
+};
+const blindPresets = [[1, 2], [2, 5], [5, 10]];
 
-const STACK_PRESETS = [
-  { label: '50bb', multiplier: 50 },
-  { label: '100bb', multiplier: 100 },
-  { label: '200bb', multiplier: 200 },
-];
-
-const DIFFICULTIES: { value: AIDifficulty; label: string; desc: string; color: string }[] = [
-  { value: 'easy', label: 'Easy', desc: 'Predictable, never bluffs', color: 'text-green-400 border-green-500/30 bg-green-500/10' },
-  { value: 'medium', label: 'Medium', desc: 'Position-aware, c-bets', color: 'text-yellow-400 border-yellow-500/30 bg-yellow-500/10' },
-  { value: 'hard', label: 'Hard', desc: 'Balanced, tricky', color: 'text-red-400 border-red-500/30 bg-red-500/10' },
-];
-
-const MODE_OPTIONS: { value: GameMode; label: string; desc: string; note?: string; icon: 'book' | 'coins' | 'trophy' }[] = [
-  { value: 'hand-by-hand', label: 'Practice', desc: 'Learn one hand at a time', note: 'Recommended for beginners', icon: 'book' },
-  { value: 'cash-game', label: 'Cash Game', desc: 'Continuous stacks, rebuys', note: 'Focus on chip management', icon: 'coins' },
-  { value: 'tournament', label: 'Tournament', desc: 'Blinds increase, last wins', note: 'Test your endurance', icon: 'trophy' },
-];
-
-const SPEED_OPTIONS = Object.entries(TOURNAMENT_SPEEDS).map(([key, val]) => ({
-  value: key,
-  label: val.label,
-  handsPerLevel: val.handsPerLevel,
-}));
-
-function ModeIcon({ icon, className }: { icon: string; className?: string }) {
-  switch (icon) {
-    case 'book': return <BookOpen className={className} />;
-    case 'coins': return <Coins className={className} />;
-    case 'trophy': return <Trophy className={className} />;
-    default: return null;
-  }
+function option(active: boolean) {
+  return cn(
+    'min-h-11 rounded-lg border px-2 py-2 text-sm font-medium transition-colors',
+    active ? 'border-gold bg-gold/10 text-gold' : 'border-border-light hover:bg-background-tertiary'
+  );
 }
 
 export default function GameSetup({ config, onUpdateConfig, onStart }: GameSetupProps) {
-  const [customBlinds, setCustomBlinds] = useState(false);
-  const [customSb, setCustomSb] = useState(config.smallBlind);
-  const [customBb, setCustomBb] = useState(config.bigBlind);
-  const [showBlindSchedule, setShowBlindSchedule] = useState(false);
-  const [selectedSpotId, setSelectedSpotId] = useState<string | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
-
-  // Grey-out helpers: determine which config sections are pre-filled by the selected spot
-  const selectedSpot = selectedSpotId ? COMMON_SPOTS.find(s => s.id === selectedSpotId) : null;
-  const spotConfigKeys = useMemo(
-    () => selectedSpot ? new Set(Object.keys(selectedSpot.config)) : new Set<string>(),
-    [selectedSpot],
+  const [advanced, setAdvanced] = useState(false);
+  const [draft, setDraft] = useState<{ small: string; big: string } | null>(null);
+  const tournament = config.gameMode === 'tournament';
+  const minPlayers = tournament ? 3 : 2;
+  const { smallBlind, bigBlind } = tournament ? config.blindSchedule[0] : config;
+  const usingCustom = !blindPresets.some(([sb, bb]) => sb === smallBlind && bb === bigBlind);
+  const stack = config.startingChips / bigBlind;
+  const mode = modes[config.gameMode];
+  const difficulty = difficulties[config.difficulty];
+  const spot = COMMON_SPOTS.find(({ config: preset }) =>
+    Object.entries(preset).every(([key, value]) => config[key as keyof GameConfig] === value)
   );
-  const isCovered = (...keys: string[]) => selectedSpotId !== null && keys.every(k => spotConfigKeys.has(k));
 
-  // Clear selected spot when user manually changes any setting
-  const handleManualConfig = (updates: Partial<GameConfig>) => {
-    if (selectedSpotId) {
-      setShowAdvanced(true);
-    }
-    setSelectedSpotId(null);
-    onUpdateConfig(updates);
-  };
-
-  const handleSpotSelect = (spotId: string) => {
-    if (selectedSpotId === spotId) {
-      setSelectedSpotId(null);
-      return;
-    }
-    const spot = COMMON_SPOTS.find((s) => s.id === spotId);
-    if (!spot) return;
-    setSelectedSpotId(spotId);
-    onUpdateConfig(spot.config);
-  };
-
-  const currentStackBb = Math.round(config.startingChips / config.bigBlind);
-  const isPresetStack = STACK_PRESETS.some((p) => p.multiplier === currentStackBb);
-  const isTournament = config.gameMode === 'tournament';
-  const isCashGame = config.gameMode === 'cash-game';
-
-  // Tournament min 3 players validation
-  const minPlayers = isTournament ? 3 : 2;
-  const effectivePlayerCount = Math.max(config.playerCount, minPlayers);
-
-  const handleBlindPreset = (small: number, big: number) => {
-    setCustomBlinds(false);
-    handleManualConfig({
-      smallBlind: small,
-      bigBlind: big,
-      startingChips: currentStackBb * big,
+  function choosePreset(preset: CommonSpot) {
+    setDraft(null);
+    onUpdateConfig({
+      ...preset.config,
+      ...(preset.config.gameMode === 'tournament' ? {
+        smallBlind: config.blindSchedule[0].smallBlind,
+        bigBlind: config.blindSchedule[0].bigBlind,
+      } : {}),
     });
-  };
+  }
 
-  const handleCustomBlindsApply = () => {
-    if (customSb > 0 && customBb > 0 && customBb >= customSb) {
-      handleManualConfig({
-        smallBlind: customSb,
-        bigBlind: customBb,
-        startingChips: currentStackBb * customBb,
-      });
-    }
-  };
+  function chooseMode(gameMode: GameMode) {
+    setDraft(null);
+    // Tournament play always starts at the first level, regardless of prior custom blinds.
+    onUpdateConfig({
+      gameMode,
+      playerCount: Math.max(gameMode === 'tournament' ? 3 : 2, config.playerCount),
+      ...(gameMode === 'tournament' ? {
+        smallBlind: config.blindSchedule[0].smallBlind,
+        bigBlind: config.blindSchedule[0].bigBlind,
+        startingChips: stack * config.blindSchedule[0].bigBlind,
+      } : {}),
+    });
+  }
 
-  const handleStackPreset = (multiplier: number) => {
-    handleManualConfig({ startingChips: multiplier * config.bigBlind });
-  };
+  function setBlinds(small: number, big: number) {
+    setDraft(null);
+    onUpdateConfig({ smallBlind: small, bigBlind: big, startingChips: Math.round(stack * big) });
+  }
 
-  const handleModeChange = (mode: GameMode) => {
-    const updates: Partial<GameConfig> = { gameMode: mode };
-    // Enforce min players for tournament
-    if (mode === 'tournament' && config.playerCount < 3) {
-      updates.playerCount = 3;
-    }
-    handleManualConfig(updates);
-  };
-
-  const currentSpeed = SPEED_OPTIONS.find((s) => s.handsPerLevel === config.handsPerLevel) || SPEED_OPTIONS[1];
+  const small = Number(draft?.small);
+  const big = Number(draft?.big);
+  const invalid = draft && (!/^[0-9]+$/.test(draft.small) || !/^[0-9]+$/.test(draft.big) || small < 1 || big < small);
+  // Keep the entire pot within the signed integer used in hand history.
+  const maxBlind = Math.floor(2147483647 / (8 * 200));
+  const error = invalid ? 'Use positive whole numbers. The big blind must be at least the small blind.'
+    : draft && big > maxBlind ? `Use blinds up to ${maxBlind.toLocaleString()} chips.` : '';
+  const pending = draft && (small !== smallBlind || big !== bigBlind);
+  const deal = (
+    <button
+      className="btn-primary w-full"
+      disabled={Boolean(error || pending)}
+      onClick={() => {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        onStart();
+      }}
+    >
+      <Spade size={18} aria-hidden /> Deal Me In
+    </button>
+  );
 
   return (
-    <div className="max-w-lg mx-auto space-y-8">
-      <div className="text-center">
-        <h1 className="text-3xl font-bold text-white mb-2">Play vs AI</h1>
-        <p className="text-muted-foreground">Set up your table and start playing</p>
-      </div>
+    <div className="space-y-5 sm:space-y-7">
+      <header>
+        <h1 className="page-title">Play vs AI</h1>
+        <p className="page-subtitle">Practice against computer opponents with virtual chips.</p>
+      </header>
 
-      {/* Quick Start — pre-filled scenarios */}
-      <div className="card space-y-4">
-        <div className="flex items-center gap-2 text-white">
-          <Zap className="w-5 h-5 text-gold" />
-          <h2 className="font-semibold">Quick Start</h2>
-        </div>
-        <p className="text-xs text-muted-foreground -mt-2">
-          Pick a scenario to auto-fill all settings below, then hit Deal Me In.
-        </p>
-        <div className="grid grid-cols-2 gap-3">
-          {COMMON_SPOTS.map((spot) => {
-            const isSelected = selectedSpotId === spot.id;
-            const catStyle = CATEGORY_STYLES[spot.category];
-            return (
-              <button
-                key={spot.id}
-                onClick={() => handleSpotSelect(spot.id)}
-                aria-pressed={isSelected}
-                className={cn(
-                  'flex flex-col gap-1.5 p-3 rounded-lg border-2 transition-all text-left',
-                  isSelected
-                    ? 'border-gold bg-gold/10'
-                    : 'border-border bg-background-tertiary hover:border-border-light'
-                )}
-              >
-                <div className="flex flex-col items-start sm:flex-row sm:items-center justify-between gap-2">
-                  <span className={cn('font-medium text-sm', isSelected ? 'text-gold' : 'text-white')}>
-                    {spot.name}
-                  </span>
-                  <span className={cn('text-[10px] px-1.5 py-0.5 rounded-full font-medium shrink-0', catStyle.color)}>
-                    {catStyle.label}
-                  </span>
-                </div>
-                <span className={cn('text-xs leading-tight', isSelected ? 'text-gold/70' : 'text-muted-foreground')}>
-                  {spot.description}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Divider */}
-      <div className="flex items-center gap-3">
-        <div className="flex-1 h-px bg-border" />
-        <span className="text-xs text-muted-foreground uppercase tracking-wider">or customize manually</span>
-        <div className="flex-1 h-px bg-border" />
-      </div>
-
-      {/* Game Mode */}
-      <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('gameMode') && 'opacity-30')}>
-        <h2 className="font-semibold text-white">Game Mode</h2>
-        <div className="grid grid-cols-3 gap-3">
-          {MODE_OPTIONS.map((mode) => {
-            const isSelected = config.gameMode === mode.value;
-            const isPractice = mode.value === 'hand-by-hand';
-
-            return (
-              <div key={mode.value} className="relative group">
-                <button
-                  onClick={() => handleModeChange(mode.value)}
-                  aria-pressed={isSelected}
-                  className={cn(
-                    'w-full flex flex-col items-center gap-2 p-3 sm:p-4 rounded-lg border-2 transition-all text-center',
-                    isSelected && isPractice && 'border-green-500 bg-green-500/10 text-green-400',
-                    isSelected && !isPractice && 'border-gold bg-gold/10 text-gold',
-                    !isSelected && 'border-border bg-background-tertiary text-muted-foreground hover:border-border-light hover:text-white'
-                  )}
-                >
-                  <ModeIcon icon={mode.icon} className="w-5 h-5" />
-                  <div>
-                    <div className="font-medium text-sm">{mode.label}</div>
-                    <div className="text-[10px] sm:text-xs opacity-70 leading-tight mt-0.5">{mode.desc}</div>
-                  </div>
-                </button>
-                {/* Hover tooltip for all modes */}
-                {mode.note && (
-                  <div className="absolute -bottom-8 left-1/2 -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-40">
-                    <div className="bg-background-tertiary text-white text-[10px] px-2.5 py-1 rounded-md shadow-lg border border-border whitespace-nowrap">
-                      {mode.note}
-                    </div>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-      </div>
-
-      {/* Advanced settings toggle */}
-      <button
-        onClick={() => setShowAdvanced(!showAdvanced)}
-        className="w-full flex items-center justify-between py-3 text-sm text-muted-foreground hover:text-white transition-colors"
-        aria-expanded={showAdvanced}
-      >
-        <span>Advanced Settings</span>
-        <ChevronDown className={cn("w-4 h-4 transition-transform duration-200", showAdvanced && "rotate-180")} />
-      </button>
-
-      {(showAdvanced || selectedSpotId) && (
-      <div className="space-y-8 animate-slide-up">
-
-      {/* Hand Review Toggle */}
-      <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('showHandReview') && 'opacity-30')}>
-        <label htmlFor="show-review" className="flex items-center gap-3 cursor-pointer group">
-          <input
-            id="show-review"
-            type="checkbox"
-            checked={config.showHandReview}
-            onChange={(e) => handleManualConfig({ showHandReview: e.target.checked })}
-            className="w-4 h-4 rounded border-border bg-background-tertiary accent-gold"
-          />
-          <div>
-            <span className="text-sm text-white group-hover:text-gold transition-colors">
-              Show hand review after each hand
-            </span>
-            <p className="text-[10px] text-muted-foreground">You can toggle this during play</p>
-          </div>
-        </label>
-      </div>
-
-      {/* Player Count */}
-      <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('playerCount') && 'opacity-30')}>
-        <div className="flex items-center gap-2 text-white">
-          <Users className="w-5 h-5 text-gold" />
-          <h2 className="font-semibold">Players</h2>
-        </div>
-        <div className="flex items-center justify-center gap-4">
-          <button
-            onClick={() => handleManualConfig({ playerCount: Math.max(minPlayers, config.playerCount - 1) })}
-            disabled={effectivePlayerCount <= minPlayers}
-            className="w-10 h-10 flex items-center justify-center rounded-lg bg-background-tertiary border border-border text-muted-foreground hover:text-white hover:border-gold/50 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            <Minus className="w-4 h-4" />
-          </button>
-          <span className="text-3xl font-bold text-gold w-12 text-center">
-            {effectivePlayerCount}
-          </span>
-          <button
-            onClick={() => handleManualConfig({ playerCount: Math.min(8, config.playerCount + 1) })}
-            disabled={config.playerCount >= 8}
-            className="w-10 h-10 flex items-center justify-center rounded-lg bg-background-tertiary border border-border text-muted-foreground hover:text-white hover:border-gold/50 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          You + {effectivePlayerCount - 1} AI opponent{effectivePlayerCount > 2 ? 's' : ''}
-          {isTournament && effectivePlayerCount < 3 && (
-            <span className="text-yellow-400 ml-1">(min 3 for tournament)</span>
-          )}
-        </p>
-      </div>
-
-      {/* Blinds — hidden for tournament (comes from schedule) */}
-      {!isTournament && (
-        <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('smallBlind', 'bigBlind') && 'opacity-30')}>
-          <div className="flex items-center gap-2 text-white">
-            <Coins className="w-5 h-5 text-gold" />
-            <h2 className="font-semibold">Blinds</h2>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {BLIND_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                onClick={() => handleBlindPreset(preset.small, preset.big)}
-                className={cn(
-                  'py-3 px-3 rounded-lg border-2 font-medium transition-all text-sm',
-                  !customBlinds && config.bigBlind === preset.big && config.smallBlind === preset.small
-                    ? 'border-gold bg-gold/10 text-gold'
-                    : 'border-border bg-background-tertiary text-muted-foreground hover:border-border-light hover:text-white'
-                )}
-              >
-                {preset.label}
-              </button>
-            ))}
-            <button
-              onClick={() => setCustomBlinds(true)}
-              className={cn(
-                'py-3 px-3 rounded-lg border-2 font-medium transition-all text-sm',
-                customBlinds
-                  ? 'border-gold bg-gold/10 text-gold'
-                  : 'border-border bg-background-tertiary text-muted-foreground hover:border-border-light hover:text-white'
-              )}
-            >
-              Custom
-            </button>
-          </div>
-
-          {customBlinds && (
-            <div className="flex items-center gap-3">
-              <div className="flex-1">
-                <label htmlFor="sb-input" className="text-xs text-muted-foreground mb-1 block">SB</label>
-                <input
-                  id="sb-input"
-                  type="number"
-                  min={1}
-                  value={customSb}
-                  onChange={(e) => setCustomSb(Math.max(1, Number(e.target.value)))}
-                  className="w-full bg-background-tertiary border border-border rounded px-3 py-2 text-white text-sm focus:ring-2 focus:ring-gold/50 focus:ring-offset-1 focus:ring-offset-background"
-                />
-              </div>
-              <div className="flex-1">
-                <label htmlFor="bb-input" className="text-xs text-muted-foreground mb-1 block">BB</label>
-                <input
-                  id="bb-input"
-                  type="number"
-                  min={1}
-                  value={customBb}
-                  onChange={(e) => setCustomBb(Math.max(1, Number(e.target.value)))}
-                  className="w-full bg-background-tertiary border border-border rounded px-3 py-2 text-white text-sm focus:ring-2 focus:ring-gold/50 focus:ring-offset-1 focus:ring-offset-background"
-                />
-              </div>
-              <button
-                onClick={handleCustomBlindsApply}
-                className="btn-primary px-4 py-2 text-sm mt-4"
-              >
-                Apply
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tournament Speed + Blind Schedule */}
-      {isTournament && (
-        <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('handsPerLevel') && 'opacity-30')}>
-          <div className="flex items-center gap-2 text-white">
-            <Coins className="w-5 h-5 text-gold" />
-            <h2 className="font-semibold">Tournament Speed</h2>
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            {SPEED_OPTIONS.map((speed) => (
-              <button
-                key={speed.value}
-                onClick={() => handleManualConfig({ handsPerLevel: speed.handsPerLevel })}
-                className={cn(
-                  'py-3 px-3 rounded-lg border-2 font-medium transition-all text-sm',
-                  config.handsPerLevel === speed.handsPerLevel
-                    ? 'border-gold bg-gold/10 text-gold'
-                    : 'border-border bg-background-tertiary text-muted-foreground hover:border-border-light hover:text-white'
-                )}
-              >
-                <div>{speed.label}</div>
-                <div className="text-[10px] opacity-60">{speed.handsPerLevel} hands/level</div>
-              </button>
-            ))}
-          </div>
-
-          {/* Collapsible blind schedule preview */}
-          <button
-            onClick={() => setShowBlindSchedule(!showBlindSchedule)}
-            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-white transition-colors"
-          >
-            {showBlindSchedule ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            Blind schedule ({BLIND_SCHEDULE.length} levels)
-          </button>
-
-          {showBlindSchedule && (
-            <div className="bg-background-tertiary rounded-lg p-3 text-xs">
-              <div className="grid grid-cols-4 gap-1 text-muted-foreground font-medium mb-1">
-                <span>Level</span><span>SB</span><span>BB</span><span>Ante</span>
-              </div>
-              {BLIND_SCHEDULE.map((level, i) => (
-                <div key={i} className="grid grid-cols-4 gap-1 text-gray-300 py-0.5">
-                  <span className="text-muted-foreground">{i + 1}</span>
-                  <span>${level.smallBlind}</span>
-                  <span>${level.bigBlind}</span>
-                  <span>{level.ante > 0 ? `$${level.ante}` : '-'}</span>
+      <div className="grid gap-5 sm:gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.72fr)] items-start">
+        <aside className="card space-y-4 sm:max-lg:grid sm:max-lg:grid-cols-[minmax(0,1fr)_auto] sm:max-lg:items-start sm:max-lg:gap-5 sm:max-lg:space-y-0 lg:col-start-2 lg:row-start-1 lg:sticky lg:top-6">
+          <div aria-live="polite" aria-atomic="true">
+            <p className="eyebrow text-gold mb-1">{mode.label} · {difficulty.label}</p>
+            <h2 className="font-semibold text-xl">{spot?.name ?? 'Custom table'}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">{mode.description}</p>
+            <dl className="flex flex-wrap justify-between gap-3 mt-4 pt-4 border-t tabular-nums">
+              {[
+                ['Players', config.playerCount],
+                ['Blinds', `$${smallBlind}/$${bigBlind}`],
+                ['Stack', `$${config.startingChips.toLocaleString()}`],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt className="text-sm text-muted-foreground">{label}</dt>
+                  <dd className="font-semibold">{value}</dd>
                 </div>
               ))}
-              <p className="text-muted-foreground mt-2">
-                ~{BLIND_SCHEDULE.length * (currentSpeed?.handsPerLevel || 8)} hands total
-              </p>
+            </dl>
+          </div>
+          {deal}
+          {(pending || error) && <p className="sm:max-lg:col-span-2 text-sm text-gold">Apply your blinds before dealing.</p>}
+        </aside>
+
+        <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+          <div className="grid grid-cols-[0.82fr_1.18fr] sm:grid-cols-2 gap-1 p-1 bg-background-secondary rounded-xl mb-4">
+            <button className={option(!advanced)}
+              aria-pressed={!advanced} onClick={() => { setDraft(null); setAdvanced(false); }}>
+              Quick Start
+            </button>
+            <button className={option(advanced)}
+              aria-pressed={advanced} onClick={() => setAdvanced(true)}>
+              Advanced Settings
+            </button>
+          </div>
+
+          {!advanced ? (
+            <div className="divide-y border-y">
+              {COMMON_SPOTS.map(preset => {
+                const selected = spot?.id === preset.id;
+                return (
+                  <button key={preset.id} aria-pressed={selected} onClick={() => choosePreset(preset)}
+                    className={cn('flex w-full gap-3 px-2 py-3.5 sm:px-4 items-center text-left transition-colors',
+                      selected ? 'bg-felt' : 'hover:bg-background-secondary')}>
+                    <span className="grow">
+                      <span className="block font-semibold">{preset.name}</span>
+                      <span className="block text-sm text-muted-foreground">
+                        {modes[preset.config.gameMode!].label} · {preset.config.playerCount} players · {difficulties[preset.config.difficulty!].label}
+                      </span>
+                    </span>
+                    {selected && <Check size={20} className="shrink-0 text-gold" aria-hidden />}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <fieldset>
+                <legend className="font-semibold mb-2">Game mode</legend>
+                <div className="flex flex-wrap gap-2">
+                  {(Object.keys(modes) as GameMode[]).map(value =>
+                    <button key={value} className={cn('grow', option(value === config.gameMode))}
+                      aria-pressed={value === config.gameMode} onClick={() => chooseMode(value)}>
+                      {modes[value].label}
+                    </button>)}
+                </div>
+                <p className="text-sm text-muted-foreground mt-2">{mode.description}</p>
+              </fieldset>
+              <fieldset>
+                <legend className="font-semibold mb-2">AI difficulty</legend>
+                <div className="grid grid-cols-3 gap-2">
+                  {(Object.keys(difficulties) as GameConfig['difficulty'][]).map(value =>
+                    <button key={value} className={option(value === config.difficulty)}
+                      aria-pressed={value === config.difficulty} onClick={() => onUpdateConfig({ difficulty: value })}>
+                      {difficulties[value].label}
+                    </button>)}
+                </div>
+                <p className="text-sm text-muted-foreground mt-2">{difficulty.description}</p>
+              </fieldset>
+              <div className="flex flex-wrap gap-3 justify-between items-center">
+                <div>
+                  <h3 className="font-semibold">Players</h3>
+                  <p className="text-sm text-muted-foreground">
+                    You and {config.playerCount - 1} opponent{config.playerCount === 2 ? '' : 's'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 tabular-nums">
+                  <button aria-label="Remove player" className="btn-secondary min-w-11 px-3" disabled={config.playerCount <= minPlayers}
+                    onClick={() => onUpdateConfig({ playerCount: config.playerCount - 1 })}>
+                    <Minus size={16} />
+                  </button>
+                  <span className="font-semibold text-lg">{config.playerCount}</span>
+                  <button aria-label="Add player" className="btn-secondary min-w-11 px-3" disabled={config.playerCount >= 8}
+                    onClick={() => onUpdateConfig({ playerCount: config.playerCount + 1 })}>
+                    <Plus size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {tournament ? (
+                <fieldset>
+                  <legend className="font-semibold mb-2">Tournament speed</legend>
+                  <div className="grid grid-cols-3 gap-2">
+                    {Object.values(TOURNAMENT_SPEEDS).map(({ label, handsPerLevel }) =>
+                      <button key={label} className={option(config.handsPerLevel === handsPerLevel)}
+                        aria-pressed={config.handsPerLevel === handsPerLevel} onClick={() => onUpdateConfig({ handsPerLevel })}>
+                        {label}<span className="block text-xs mt-1">{handsPerLevel} hands</span>
+                      </button>)}
+                  </div>
+                  <p className="mt-2 text-sm text-muted-foreground">Blinds rise every {config.handsPerLevel} hands.</p>
+                  <details className="group">
+                    <summary className="flex items-center gap-2 min-h-11 cursor-pointer text-sm">
+                      Blind schedule ({config.blindSchedule.length} levels)
+                      <ChevronDown className="group-open:rotate-180" size={16} />
+                    </summary>
+                    <table className="text-sm text-left w-full tabular-nums">
+                      <thead className="text-muted-foreground"><tr><th>Level</th><th>Small</th><th>Big</th><th>Ante</th></tr></thead>
+                      <tbody>
+                        {config.blindSchedule.map((level, i) =>
+                          <tr key={level.bigBlind} className="border-t">
+                            <td className="py-1">{i + 1}</td><td>{level.smallBlind}</td><td>{level.bigBlind}</td><td>{level.ante || '—'}</td>
+                          </tr>)}
+                      </tbody>
+                    </table>
+                  </details>
+                </fieldset>
+              ) : (
+                <fieldset>
+                  <legend className="font-semibold mb-2">Blinds</legend>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {blindPresets.map(([sb, bb]) => {
+                      const active = !draft && sb === smallBlind && bb === bigBlind;
+                      return <button key={bb} className={option(active)}
+                        aria-pressed={active} onClick={() => setBlinds(sb, bb)}>${sb}/${bb}</button>;
+                    })}
+                    <button className={option(Boolean(draft) || usingCustom)} aria-expanded={Boolean(draft)}
+                      onClick={() => setDraft(draft ? null : { small: String(smallBlind), big: String(bigBlind) })}>
+                      Custom
+                      {usingCustom && !draft && <span className="block text-xs break-all">${smallBlind}/${bigBlind}</span>}
+                    </button>
+                  </div>
+                  {draft && (
+                    <form className="mt-3" onSubmit={event => {
+                      event.preventDefault();
+                      if (!error) setBlinds(small, big);
+                    }}>
+                      <div className="grid grid-cols-2 gap-2">
+                        {(['small', 'big'] as const).map(key =>
+                          <label key={key} className="text-sm text-muted-foreground">
+                            {key === 'small' ? 'Small blind' : 'Big blind'}
+                            <input id={key === 'small' ? 'sb-input' : 'bb-input'} inputMode="numeric"
+                              aria-invalid={Boolean(error)} aria-describedby={error ? 'blind-error' : undefined}
+                              value={draft[key]} onChange={event => setDraft({ ...draft, [key]: event.target.value })}
+                              className="block w-full min-h-11 mt-1 bg-background-tertiary px-3 border rounded-lg text-base text-white" />
+                          </label>)}
+                      </div>
+                      {error && <p role="alert" id="blind-error" className="mt-2 text-sm text-red-300">{error}</p>}
+                      <button type="submit" disabled={Boolean(error)} className="btn-secondary mt-3 w-full">Apply blinds</button>
+                    </form>
+                  )}
+                </fieldset>
+              )}
+
+              <fieldset>
+                <legend className="font-semibold mb-2">{tournament ? 'Buy-in' : 'Stack size'}</legend>
+                <div className={cn('grid gap-2 tabular-nums', bigBlind > 4999 ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-3')}>
+                  {[50, 100, 200].map(multiplier =>
+                    <button key={multiplier} className={option(stack === multiplier)}
+                      aria-pressed={stack === multiplier} onClick={() => onUpdateConfig({ startingChips: multiplier * bigBlind })}>
+                      {multiplier} bb<span className="block text-xs mt-1">${(multiplier * bigBlind).toLocaleString()}</span>
+                    </button>)}
+                </div>
+                <p className="mt-2 text-sm text-muted-foreground">Start with {config.startingChips.toLocaleString()} chips ({stack} big blinds).</p>
+              </fieldset>
+
+              <div className="border-t pt-2">
+                {config.gameMode === 'cash-game' && (
+                  <label className="flex min-h-11 items-center gap-3 text-sm cursor-pointer">
+                    <input type="checkbox" className="accent-gold size-5 shrink-0" checked={config.rebuyEnabled}
+                      onChange={e => onUpdateConfig({ rebuyEnabled: e.target.checked })} />
+                    Allow rebuys when you run out of chips
+                  </label>
+                )}
+                <label className="flex min-h-11 items-center gap-3 text-sm cursor-pointer">
+                  <input type="checkbox" className="accent-gold size-5 shrink-0" checked={config.showHandReview}
+                    onChange={e => onUpdateConfig({ showHandReview: e.target.checked })} />
+                  Show hand review after each hand
+                </label>
+              </div>
+              <div className="lg:hidden">{deal}</div>
             </div>
           )}
         </div>
-      )}
-
-      {/* Stack Size */}
-      <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('startingChips') && 'opacity-30')}>
-        <div className="flex items-center gap-2 text-white">
-          <Layers className="w-5 h-5 text-gold" />
-          <h2 className="font-semibold">{isTournament ? 'Buy-in' : 'Stack Size'}</h2>
-        </div>
-        <div className="grid grid-cols-3 gap-3">
-          {STACK_PRESETS.map((preset) => (
-            <button
-              key={preset.label}
-              onClick={() => handleStackPreset(preset.multiplier)}
-              className={cn(
-                'py-3 px-4 rounded-lg border-2 font-medium transition-all',
-                currentStackBb === preset.multiplier
-                  ? 'border-gold bg-gold/10 text-gold'
-                  : 'border-border bg-background-tertiary text-muted-foreground hover:border-border-light hover:text-white'
-              )}
-            >
-              <div>{preset.label}</div>
-              <div className="text-xs opacity-60">${preset.multiplier * config.bigBlind}</div>
-            </button>
-          ))}
-        </div>
-        {!isPresetStack && (
-          <p className="text-xs text-muted-foreground">
-            Custom: {currentStackBb}bb (${config.startingChips})
-          </p>
-        )}
-      </div>
-
-      {/* Cash Game Options */}
-      {isCashGame && (
-        <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('rebuyEnabled') && 'opacity-30')}>
-          <h2 className="font-semibold text-white">Cash Game Options</h2>
-          <label className="flex items-center gap-3 cursor-pointer group">
-            <input
-              type="checkbox"
-              checked={config.rebuyEnabled}
-              onChange={(e) => handleManualConfig({ rebuyEnabled: e.target.checked })}
-              className="w-4 h-4 rounded border-border bg-background-tertiary accent-gold"
-            />
-            <span className="text-sm text-white group-hover:text-gold transition-colors">
-              Allow rebuys when busted
-            </span>
-          </label>
-        </div>
-      )}
-
-      </div>
-      )}
-
-      {/* Difficulty */}
-      <div className={cn('card space-y-4 transition-opacity duration-300', isCovered('difficulty') && 'opacity-30')}>
-        <div className="flex items-center gap-2 text-white">
-          <Brain className="w-5 h-5 text-gold" />
-          <h2 className="font-semibold">AI Difficulty</h2>
-        </div>
-        <div className="space-y-3">
-          {DIFFICULTIES.map((diff) => (
-            <button
-              key={diff.value}
-              onClick={() => handleManualConfig({ difficulty: diff.value })}
-              aria-pressed={config.difficulty === diff.value}
-              className={cn(
-                'w-full flex items-center gap-4 p-4 rounded-lg border-2 transition-all text-left',
-                config.difficulty === diff.value
-                  ? diff.color
-                  : 'border-border bg-background-tertiary text-muted-foreground hover:border-border-light'
-              )}
-            >
-              <div className="flex-1">
-                <div className="font-medium">{diff.label}</div>
-                <div className="text-sm opacity-70">{diff.desc}</div>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Start Button — sticky at bottom */}
-      <div className="sticky bottom-0 bg-gradient-to-t from-background via-background to-transparent pt-6 pb-4 -mx-4 px-4 mt-4">
-        {selectedSpotId && (
-          <p className="text-center text-sm text-gold animate-pulse mb-2">
-            Settings ready — hit Deal Me In!
-          </p>
-        )}
-        <button
-          onClick={() => {
-            // Enforce min players before starting
-            if (isTournament && config.playerCount < 3) {
-              handleManualConfig({ playerCount: 3 });
-            }
-            window.scrollTo({ top: 0, behavior: "instant" });
-            onStart();
-          }}
-          className={cn(
-            'w-full py-5 text-xl font-bold rounded-xl bg-gradient-to-r from-gold/90 to-yellow-500/90 text-black shadow-lg hover:scale-[1.02] active:scale-[0.98] transition-all duration-200 tracking-wide',
-            selectedSpotId
-              ? 'shadow-gold/40 ring-2 ring-gold/50 ring-offset-2 ring-offset-background'
-              : 'shadow-gold/20 hover:shadow-gold/40'
-          )}
-        >
-          Deal Me In
-        </button>
       </div>
     </div>
   );

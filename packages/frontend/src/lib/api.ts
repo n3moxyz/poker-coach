@@ -193,6 +193,7 @@ export interface PlacementTestResults {
     correctAnswer: string;
     explanation: string | null;
     questionText: string | null;
+    question?: PlacementQuestion;
     moduleName: string;
   }>;
 }

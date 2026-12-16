@@ -94,7 +94,7 @@ router.get('/leaderboard', requireAuth, async (req: Request, res: Response) => {
 
     // Get top users by XP
     const topUsers = await prisma.userStats.findMany({
-      orderBy: { totalXp: 'desc' },
+      orderBy: [{ totalXp: 'desc' }, { userId: 'asc' }],
       take: limit,
       include: {
         user: {
@@ -123,9 +123,14 @@ router.get('/leaderboard', requireAuth, async (req: Request, res: Response) => {
     // Get total players
     const totalPlayers = await prisma.userStats.count();
 
+    // Share ranks for equal XP, matching the count of higher scores above.
+    const ranks = new Map<number, number>();
+    topUsers.forEach((player, index) => {
+      if (!ranks.has(player.totalXp)) ranks.set(player.totalXp, index + 1);
+    });
     res.json({
-      leaderboard: topUsers.map((s, index) => ({
-        rank: index + 1,
+      leaderboard: topUsers.map(s => ({
+        rank: ranks.get(s.totalXp),
         userId: s.userId,
         name: s.user.name || 'Anonymous',
         avatarUrl: s.user.avatarUrl,

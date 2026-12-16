@@ -25,17 +25,15 @@ export default function CoachingPanel({ feedbacks, className }: CoachingPanelPro
 
   return (
     <div className={cn('space-y-2', className)}>
-      {feedbacks.map((fb, i) => {
-        const isLatest = i === feedbacks.length - 1;
+      {feedbacks.slice(-1).map((fb, i) => {
         const style = GRADE_STYLES[fb.grade];
 
         return (
           <div
             key={i}
             className={cn(
-              'rounded-xl border-2 p-3 transition-all',
+              'rounded-xl border p-3',
               style.bg, style.border,
-              isLatest ? 'animate-in slide-in-from-right-4 duration-300' : 'opacity-50',
             )}
           >
             <div className="flex items-center gap-2 mb-1">
@@ -51,13 +49,13 @@ export default function CoachingPanel({ feedbacks, className }: CoachingPanelPro
             </div>
 
             {/* What the player did + verdict */}
-            <p className={cn('text-sm leading-relaxed', isLatest ? 'text-white' : 'text-gray-400')}>
+            <p className="text-sm leading-relaxed text-white">
               {fb.message}
             </p>
 
             {/* Optimal play recommendation */}
-            {fb.detail && isLatest && (
-              <p className="text-gray-500 text-xs mt-1.5 leading-relaxed">
+            {fb.detail && (
+              <p className="text-muted-foreground text-sm mt-1.5 leading-relaxed">
                 {fb.detail}
               </p>
             )}
