@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyToken } from '@clerk/backend';
+import '../lib/env.js';
+import { playerResolver } from '../lib/playerIdentity.js';
 
-// Extend Express Request type to include auth info
 declare global {
   namespace Express {
     interface Request {
@@ -13,69 +14,32 @@ declare global {
   }
 }
 
-export async function requireAuth(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const authHeader = req.headers.authorization;
+const secretKey = process.env.CLERK_SECRET_KEY;
+const live = secretKey?.startsWith('sk_live_') ?? false;
+const resolvePlayer = playerResolver(process.env.CLERK_PLAYER_LINKS, live);
+const origins = ['https://pokercoach.cc', 'https://www.pokercoach.cc'];
 
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'Missing or invalid authorization header' });
-      return;
-    }
+async function authenticate(req: Request) {
+  const token = req.headers.authorization?.match(/^Bearer (\S+)$/)?.[1];
+  if (!token || !secretKey) return;
 
-    const token = authHeader.split(' ')[1];
+  const claims = await verifyToken(token, { secretKey });
+  if (live && (claims.iss !== 'https://clerk.pokercoach.cc' ||
+      !claims.sid || !claims.azp || !origins.includes(claims.azp))) return;
 
-    const verifiedToken = await verifyToken(token, {
-      secretKey: process.env.CLERK_SECRET_KEY!,
-    });
-
-    if (!verifiedToken) {
-      res.status(401).json({ error: 'Invalid token' });
-      return;
-    }
-
-    req.auth = {
-      userId: verifiedToken.sub,
-      sessionId: verifiedToken.sid || '',
-    };
-
-    next();
-  } catch (error) {
-    console.error('Auth middleware error:', error);
-    res.status(401).json({ error: 'Authentication failed' });
-  }
+  return { userId: resolvePlayer(claims.sub), sessionId: claims.sid || '' };
 }
 
-// Optional auth - doesn't fail if no token, but populates auth if present
-export async function optionalAuth(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
-  try {
-    const authHeader = req.headers.authorization;
-
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1];
-
-      const verifiedToken = await verifyToken(token, {
-        secretKey: process.env.CLERK_SECRET_KEY!,
-      });
-
-      if (verifiedToken) {
-        req.auth = {
-          userId: verifiedToken.sub,
-          sessionId: verifiedToken.sid || '',
-        };
-      }
-    }
-
-    next();
-  } catch (error) {
-    // Continue without auth if verification fails
-    next();
+export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
+  req.auth = await authenticate(req).catch(() => undefined);
+  if (!req.auth) {
+    res.status(401).json({ error: 'Authentication failed' });
+    return;
   }
+  next();
+}
+
+export async function optionalAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  req.auth = await authenticate(req).catch(() => undefined);
+  next();
 }

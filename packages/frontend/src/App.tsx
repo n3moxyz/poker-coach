@@ -69,7 +69,7 @@ function AuthenticatedApp() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/modules" element={<ModuleList />} />
         <Route path="/modules/:slug" element={<ModuleDetail />} />
-        <Route path="/practice/:slug" element={<Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin" /></div>}><PracticeSession key={location.key} /></Suspense>} />
+        <Route path="/practice/:slug" element={<Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin" /></div>}><PracticeSession key={location.key} playerId={syncUser.data.user.id} /></Suspense>} />
         <Route path="/achievements" element={<Achievements />} />
         <Route path="/play" element={<Suspense fallback={<div className="flex items-center justify-center min-h-screen"><div className="w-8 h-8 border-2 border-gold border-t-transparent rounded-full animate-spin" /></div>}><PlayVsAI /></Suspense>} />
         <Route path="/play/history" element={<GameHistory />} />

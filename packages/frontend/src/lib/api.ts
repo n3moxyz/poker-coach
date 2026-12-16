@@ -281,7 +281,7 @@ export interface HandSummary {
 export const api = {
   // User sync
   syncUser: (token: string, data: { userId: string; email: string; name?: string; avatarUrl?: string }) =>
-    fetchApi<{ user: unknown; needsPlacementTest: boolean }>('/users/sync', {
+    fetchApi<{ user: { id: string }; needsPlacementTest: boolean }>('/users/sync', {
       method: 'POST',
       token,
       body: JSON.stringify(data),

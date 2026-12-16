@@ -703,3 +703,7 @@ Older installations have a mislabeled straight flush. The practice API normalize
 ### Vite 8 builds
 
 The frontend uses Rolldown groups for React, UI and query libraries. The old object form of manualChunks failed during the build. The isolated demo also needs React deduplication because its JSX fixture lives outside the frontend package. Check both the normal build and the demo journey after build-tool updates.
+
+### Clerk player identity
+
+A Clerk instance change gives returning players new sign-in IDs. The backend keeps a private list of verified links to the original players. It uses the verified session to select the player. The browser uses the synced player ID to resume a saved drill. See [migration and recovery](docs/solutions/clerk-player-identity.md).

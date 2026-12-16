@@ -1,4 +1,3 @@
-import { useAuth } from '@clerk/clerk-react';
 import { useRef, useState, useEffect, useCallback, memo, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import CheckCircle from 'lucide-react/dist/esm/icons/check-circle';
@@ -118,10 +117,9 @@ function answerXp(result: AnswerResult | null) {
     result.achievements.reduce((sum, achievement) => sum + achievement.xpReward, 0) : 0;
 }
 
-export default function PracticeSession() {
+export default function PracticeSession({ playerId }: { playerId: string }) {
   const { slug } = useParams<{ slug: string }>();
-  const { userId } = useAuth();
-  const storageKey = `poker-coach-session:v2:${userId}:${slug}`;
+  const storageKey = `poker-coach-session:v2:${playerId}:${slug}`;
   const [saved] = useState(() => readSession(storageKey));
   const { data: fresh, isLoading, error, refetch } = useQuestions(slug || '', QUESTIONS_PER_SESSION);
   const data = fresh && saved ? { ...fresh, questions: saved.questions } : fresh;
