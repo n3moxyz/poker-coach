@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 · 16 December 2026
+
+- Simplify sign-in, onboarding, lesson navigation, table setup and hand reviews.
+- Recover saved placement tests after a lost response. Include cards and context in saved answers.
+- Keep practice and game shortcuts inside their active screens. Support arrow keys and pinned hands on the range chart.
+- Restore retries, two-way history navigation and shared ranks for tied players.
+- Correct table turns, minimum raises, pot payouts, tournament endings and replay cards.
+
 ## 1.1.2 · 16 December 2026
 
 - Keep saved progress and local drills under the original player ID across the Clerk migration.

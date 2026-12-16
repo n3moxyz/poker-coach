@@ -33,14 +33,14 @@ export function useHotkeys(hotkeys: HotkeyConfig[]) {
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger hotkeys when typing in inputs
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === 'INPUT' ||
-        target.tagName === 'TEXTAREA' ||
-        target.isContentEditable
-      ) {
-        return;
+      // A held shortcut must never skip multiple questions. Let focused controls
+      // handle Enter and Space, including Save & Exit after a graded answer.
+      if (e.defaultPrevented || e.repeat || e.isComposing) return;
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        if (target.isContentEditable || target.closest('input, textarea, select')) return;
+        if ((e.key === 'Enter' || e.key === ' ') &&
+            target.closest('button, a, summary, [role="button"]')) return;
       }
 
       // Build key identifier from event

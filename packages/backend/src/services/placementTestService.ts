@@ -41,6 +41,7 @@ export async function getPlacementQuestions(prisma: PrismaClient) {
     orderBy: [
       { difficulty: 'asc' },
       { moduleId: 'asc' },
+      { id: 'asc' },
     ],
   });
 
@@ -228,6 +229,13 @@ export interface PlacementTestResultsData {
     correctAnswer: string;
     explanation: string | null;
     questionText: string | null;
+    question: {
+      id: string;
+      type: string;
+      difficulty: number;
+      moduleName: string;
+      content: unknown;
+    };
     moduleName: string;
   }>;
 }
@@ -266,9 +274,12 @@ export async function getPlacementTestResults(
         },
       },
     },
-    orderBy: {
-      createdAt: 'asc',
-    },
+    // Batch inserts share timestamps. Keep the same order as the placement questions.
+    orderBy: [
+      { question: { difficulty: 'asc' } },
+      { question: { moduleId: 'asc' } },
+      { questionId: 'asc' },
+    ],
   });
 
   const score = user.placementTestScore || 0;
@@ -289,6 +300,13 @@ export async function getPlacementTestResults(
         correctAnswer: a.question.correctAnswer,
         explanation: a.question.explanation,
         questionText: content?.question as string | null,
+        question: {
+          id: a.questionId,
+          type: a.question.type,
+          difficulty: a.question.difficulty,
+          moduleName: a.question.module.name,
+          content: a.question.content,
+        },
         moduleName: a.question.module.name,
       };
     }),

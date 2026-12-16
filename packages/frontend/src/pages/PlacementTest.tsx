@@ -1,23 +1,22 @@
-import { useState, useCallback, useRef, memo, useEffect } from 'react';
-import BookOpen from 'lucide-react/dist/esm/icons/book-open';
-import Rocket from 'lucide-react/dist/esm/icons/rocket';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right';
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left';
 import Loader2 from 'lucide-react/dist/esm/icons/loader-2';
-import CheckCircle from 'lucide-react/dist/esm/icons/check-circle';
-import XCircle from 'lucide-react/dist/esm/icons/x-circle';
-import ChevronUp from 'lucide-react/dist/esm/icons/chevron-up';
 import SkipForward from 'lucide-react/dist/esm/icons/skip-forward';
-import MinusCircle from 'lucide-react/dist/esm/icons/minus-circle';
 import {
+  useApiToken,
   usePlacementQuestions,
   useSubmitPlacementTest,
   useSkipPlacementTest,
   usePlacementTestStatus,
 } from '@/hooks/useApi';
+import { Brand, CardFan } from '@/components/Brand';
+import { LearningQuestion, ResultStrip } from '@/components/games/LearningQuestion';
+import { api } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { PlacementQuestion, PlacementResult, PlacementAnswerFeedback } from '@/lib/api';
-import PlayingCard from '@/components/games/PlayingCard';
+
+type TestScore = Pick<PlacementResult, 'score' | 'totalQuestions' | 'level'> & Partial<PlacementResult>;
 
 type TestPhase = 'welcome' | 'testing' | 'results';
 
@@ -25,7 +24,8 @@ type TestPhase = 'welcome' | 'testing' | 'results';
 const SKIPPED_MARKER = '__SKIPPED__';
 
 export default function PlacementTest() {
-  const { data: statusData, isLoading: statusLoading } = usePlacementTestStatus();
+  const getToken = useApiToken();
+  const { data: statusData, isLoading: statusLoading, refetch: checkStatus } = usePlacementTestStatus();
   const { data: questionsData, isLoading: questionsLoading, error: questionsError } = usePlacementQuestions();
   const submitTest = useSubmitPlacementTest();
   const skipTest = useSkipPlacementTest();
@@ -36,7 +36,7 @@ export default function PlacementTest() {
   const [answersMap, setAnswersMap] = useState<Record<string, string>>({});
   // Use ref to track answers synchronously (avoids stale closure issues)
   const answersRef = useRef<Record<string, string>>({});
-  const [result, setResult] = useState<PlacementResult | null>(null);
+  const [result, setResult] = useState<TestScore | null>(null);
   const [answerFeedback, setAnswerFeedback] = useState<PlacementAnswerFeedback[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(false);
@@ -58,6 +58,32 @@ export default function PlacementTest() {
   const currentQuestion = questions[currentIndex];
   const currentAnswer = currentQuestion ? answersMap[currentQuestion.id] : null;
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [phase, currentIndex]);
+
+  // A committed test rejects duplicate submissions. Read the saved outcome before offering a retry.
+  const recoverPlacement = useCallback(async () => {
+    try {
+      const status = await checkStatus({ throwOnError: true });
+      if (status.data?.needsPlacementTest !== false) return false;
+      const saved = await api.getPlacementTestResults(await getToken());
+      if (!saved.totalQuestions) {
+        window.location.replace('/');
+        return true;
+      }
+      setResult(saved);
+      setAnswerFeedback(saved.answers.map(answer => ({
+        ...answer,
+        explanation: answer.explanation ?? '',
+        questionText: answer.questionText ?? undefined,
+      })));
+      return true;
+    } catch {
+      return false;
+    }
+  }, [getToken, checkStatus]);
+
   const handleStartTest = useCallback(() => {
     setSubmitError(false);
     setPhase('testing');
@@ -69,17 +95,19 @@ export default function PlacementTest() {
     try {
       await skipTest.mutateAsync();
       window.location.replace('/');
-    } catch (error) {
+    } catch {
+      if (await recoverPlacement()) return;
       setSubmitError(true);
       // Revert phase on error
       setPhase('welcome');
     }
-  }, [skipTest]);
+  }, [skipTest, recoverPlacement]);
 
   // Auto-advance when user selects an answer
   const handleSelectAnswer = useCallback(async (answer: string) => {
     if (!currentQuestion || isSubmitting) return;
 
+    setSubmitError(false);
     setIsSubmitting(true);
     // Store the answer in both state (for UI) and ref (for synchronous access)
     answersRef.current[currentQuestion.id] = answer;
@@ -106,6 +134,7 @@ export default function PlacementTest() {
         setResult(response.result);
         setAnswerFeedback(response.answers);
       } catch {
+        if (await recoverPlacement()) return;
         setSubmitError(true);
         // Revert phase on error so user can retry
         setPhase('testing');
@@ -117,10 +146,11 @@ export default function PlacementTest() {
       // Move to next question
       setCurrentIndex((prev) => prev + 1);
     }
-  }, [currentQuestion, currentIndex, questions, submitTest, isSubmitting]);
+  }, [currentQuestion, currentIndex, questions, submitTest, isSubmitting, recoverPlacement]);
 
   const handleGoBack = useCallback(() => {
     if (currentIndex > 0) {
+      setSubmitError(false);
       setCurrentIndex((prev) => prev - 1);
     }
   }, [currentIndex]);
@@ -193,7 +223,7 @@ export default function PlacementTest() {
         <div className="text-center max-w-md">
           <h2 className="text-xl font-semibold text-white mb-4">Unable to Load Questions</h2>
           <p className="text-muted-foreground mb-6">
-            The placement test may have already been completed or there was an error loading questions.
+            Check your connection and try again.
           </p>
           <button
             onClick={handleContinue}
@@ -228,114 +258,65 @@ export default function PlacementTest() {
   }
 
   return (
-    <div className="min-h-screen bg-background p-4 sm:p-6">
-      <div className="max-w-2xl mx-auto">
-        {/* Header with back button */}
-        <div className="flex items-center justify-between mb-6">
-          <div className="flex items-center gap-3">
-            {currentIndex > 0 && (
-              <button
-                onClick={handleGoBack}
-                className="p-3 rounded-lg hover:bg-background-secondary transition-colors text-muted-foreground hover:text-white"
-                disabled={isSubmitting}
-                aria-label="Go to previous question"
-              >
-                <ArrowLeft className="w-5 h-5" aria-hidden="true" />
-              </button>
-            )}
-            <h1 className="text-lg font-semibold text-white">Placement Test</h1>
-          </div>
-          <div className="text-sm text-muted-foreground">
-            {currentIndex + 1} / {questions.length}
-          </div>
-        </div>
-
-        {/* Progress bar - clickable dots */}
-        <div className="flex gap-1 mb-6" role="navigation" aria-label="Question progress">
-          {questions.map((q, i) => {
-            const wasSkipped = answersMap[q.id] === SKIPPED_MARKER;
-            return (
-              <button
-                key={q.id}
-                onClick={() => i < currentIndex && setCurrentIndex(i)}
-                disabled={i >= currentIndex || isSubmitting}
-                aria-label={`Question ${i + 1}${i < currentIndex ? (wasSkipped ? ' (skipped)' : ' (answered)') : i === currentIndex ? ' (current)' : ''}`}
-                className={cn(
-                  'flex-1 h-11 rounded-full transition-all [background-clip:content-box] py-[17px]',
-                  i < currentIndex
-                    ? wasSkipped
-                      ? 'bg-yellow-500 cursor-pointer hover:bg-yellow-400'
-                      : 'bg-gold cursor-pointer hover:bg-gold-light'
-                    : i === currentIndex
-                    ? 'bg-gold/50'
-                    : 'bg-background-tertiary'
-                )}
-              />
-            );
-          })}
-        </div>
-
-        {/* Question card */}
-        <div className="card felt-bg mb-6">
-          <QuestionDisplay
-            question={currentQuestion}
-            selectedAnswer={currentAnswer}
-            onSelect={handleSelectAnswer}
-            disabled={isSubmitting}
-          />
-        </div>
-
-        {/* Loading indicator when submitting */}
-        {isSubmitting && currentIndex === questions.length - 1 && (
-          <div className="flex items-center justify-center gap-2 text-gold">
-            <Loader2 className="w-5 h-5 animate-spin" />
-            <span>Calculating your results...</span>
-          </div>
-        )}
-
-        {/* Error state */}
-        {submitError && !isSubmitting && (
-          <div className="text-center space-y-3">
-            <p className="text-red-400">Your answers didn't send. Let's try that again.</p>
-            <div className="flex justify-center gap-3">
-              <button
-                onClick={() => {
-                  setSubmitError(false);
-                  handleSelectAnswer(currentAnswer || '');
-                }}
-                className="btn-primary"
-              >
-                Retry
-              </button>
-              <button
-                onClick={handleSkipTest}
-                className="btn-secondary"
-              >
-                Skip placement
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Skip button and instruction hint */}
-        {!isSubmitting && !submitError && (
-          <div className="space-y-3">
-            <button
-              onClick={handleSkipQuestion}
-              disabled={isSubmitting}
-              className="w-full py-3 rounded-xl border-2 border-dashed border-yellow-500/50 text-yellow-500 hover:bg-yellow-500/10 transition-all flex items-center justify-center gap-2"
-            >
-              <SkipForward className="w-4 h-4" />
-              Skip Question
-            </button>
-            <p className="text-center text-sm text-muted-foreground">
-              Click an answer to continue • Skipped questions count as wrong
-              {currentIndex > 0 && ' • Use the back arrow to change previous answers'}
-            </p>
-          </div>
-        )}
+    <main className="mx-auto max-w-2xl px-4 py-6 sm:py-12">
+      <div className="flex items-center justify-between gap-3">
+        <button
+          onClick={() => currentIndex ? handleGoBack() : setPhase('welcome')}
+          className="grid size-11 place-items-center rounded-lg text-muted-foreground hover:bg-background-secondary hover:text-white"
+          disabled={isSubmitting}
+          aria-label={currentIndex ? 'Go to previous question' : 'Back to introduction'}
+        >
+          <ArrowLeft className="size-5" aria-hidden="true" />
+        </button>
+        <h1 className="text-base font-medium">Placement Test</h1>
+        <span className="text-sm tabular-nums text-muted-foreground">{currentIndex + 1} / {questions.length}</span>
       </div>
-    </div>
+      <nav className="flex gap-1 mb-4" aria-label="Question progress">
+        {questions.map((q, i) => {
+          const skipped = answersMap[q.id] === SKIPPED_MARKER;
+          return (
+            <button
+              key={q.id}
+              onClick={() => { setSubmitError(false); setCurrentIndex(i); }}
+              disabled={i >= currentIndex || isSubmitting}
+              aria-label={`Question ${i + 1}${i < currentIndex ? (skipped ? ' (skipped)' : ' (answered)') : i === currentIndex ? ' (current)' : ''}`}
+              className="flex-1 h-11 group"
+            >
+              <span className={cn(
+                'block h-1 rounded-full group-hover:opacity-80',
+                i === currentIndex ? 'bg-gold' : i > currentIndex ? 'bg-white/10' : skipped ? 'bg-white/40' : 'bg-emerald-400'
+              )} />
+            </button>
+          );
+        })}
+      </nav>
+      <section aria-live="polite">
+        <p className="text-sm font-medium text-gold mb-3">{currentQuestion.moduleName}</p>
+        <LearningQuestion
+          question={currentQuestion}
+          selectedAnswer={currentAnswer}
+          onSelect={handleSelectAnswer}
+          disabled={isSubmitting}
+        />
+      </section>
+      {submitError && !isSubmitting ? (
+        <div role="alert" className="mt-5 text-center space-y-3">
+          <p>We couldn’t confirm your score. Your answers are still here.</p>
+          <div className="flex justify-center gap-3">
+            <button onClick={() => currentAnswer && handleSelectAnswer(currentAnswer)} className="btn-primary">Retry</button>
+            <button onClick={handleSkipTest} className="btn-secondary">Skip placement</button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-4 text-center">
+          <button onClick={handleSkipQuestion} disabled={isSubmitting} className="btn-ghost gap-2">
+            <SkipForward className="size-4" aria-hidden="true" />
+            Skip Question
+          </button>
+          <p className="mt-2 text-sm text-muted-foreground">Choose an answer to continue. Skips count as incorrect.</p>
+        </div>
+      )}
+    </main>
   );
 }
 
@@ -347,523 +328,86 @@ interface WelcomeScreenProps {
   totalQuestions: number;
 }
 
-function WelcomeScreen({
-  onStart,
-  onSkip,
-  isSkipping,
-  error,
-  totalQuestions,
-}: WelcomeScreenProps) {
+function WelcomeScreen({ onStart, onSkip, isSkipping, error, totalQuestions }: WelcomeScreenProps) {
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <div className="max-w-lg w-full text-center">
-        <div className="mb-8">
-          <div className="w-20 h-20 mx-auto bg-gold/20 rounded-full flex items-center justify-center mb-6">
-            <BookOpen className="w-10 h-10 text-gold" />
-          </div>
-          <h1 className="text-3xl font-bold text-white mb-3">
-            Welcome to Poker Coach!
-          </h1>
-          <p className="text-muted-foreground text-lg">
-            Let's find the perfect starting point for you.
-          </p>
-        </div>
-
-        <div className="card mb-6">
-          <h2 className="text-lg font-semibold text-white mb-3">
-            Placement Test
-          </h2>
-          <p className="text-muted-foreground mb-4">
-            Answer {totalQuestions} quick questions to assess your poker knowledge.
-            Based on your score, we'll unlock the right modules and give you
-            starting XP!
-          </p>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="bg-background-tertiary rounded-lg p-3">
-              <div className="text-gold font-semibold mb-1">Score High</div>
-              <div className="text-muted-foreground">
-                Unlock up to 9 modules and start with up to 1,125 XP
-              </div>
-            </div>
-            <div className="bg-background-tertiary rounded-lg p-3">
-              <div className="text-gold font-semibold mb-1">Quick Test</div>
-              <div className="text-muted-foreground">
-                Just {totalQuestions} questions, no pressure
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {error && <p role="alert" className="mb-4 text-red-300">We couldn’t save your choice. Try again.</p>}
-        <div className="space-y-3">
-          <button
-            onClick={onStart}
-            className="btn-primary w-full py-4 text-lg"
-          >
-            <Rocket className="w-5 h-5 mr-2" />
-            Start Placement Test
-          </button>
-          <button
-            onClick={onSkip}
-            disabled={isSkipping}
-            className="btn-secondary w-full py-3"
-          >
-            {isSkipping ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                Skipping...
-              </>
-            ) : (
-              "Skip (I'm a beginner)"
-            )}
-          </button>
-        </div>
-
-        <p className="text-sm text-muted-foreground mt-4">
-          New to poker? No worries! Skip the test to start from the basics.
+    <main className="min-h-dvh grid place-items-center px-5 py-8 text-center">
+      <div className="w-full max-w-md">
+        <Brand />
+        <CardFan className="mx-auto my-6 w-40 sm:w-52" />
+        <h1 className="page-title">Where should you start?</h1>
+        <p className="page-subtitle max-w-sm mx-auto mt-3">
+          Answer {totalQuestions} questions to unlock lessons that match your skills. You can retake the test anytime.
         </p>
+        {error && <p role="alert" className="mt-4 text-rose-300">We couldn’t save your choice. Try again.</p>}
+        <div className="mt-7 max-w-sm mx-auto">
+          <button onClick={onStart} className="btn-primary w-full gap-2">
+            Start Placement Test <ArrowRight className="size-5" aria-hidden="true" />
+          </button>
+          <button onClick={onSkip} disabled={isSkipping} className="btn-ghost w-full mt-2">
+            {isSkipping ? 'Opening lessons…' : 'Skip (I’m a beginner)'}
+          </button>
+          <p className="mt-1 text-sm text-muted-foreground">Skip to start with Hand Rankings.</p>
+        </div>
       </div>
-    </div>
+    </main>
   );
 }
 
 interface ResultsScreenProps {
-  result: PlacementResult;
+  result: TestScore;
   feedback: PlacementAnswerFeedback[];
   questions: PlacementQuestion[];
   onContinue: () => void;
 }
 
 function ResultsScreen({ result, feedback, questions, onContinue }: ResultsScreenProps) {
-  const wrongAnswers = feedback.filter((a) => !a.isCorrect);
-  const skippedAnswers = feedback.filter((a) => a.userAnswer === SKIPPED_MARKER);
-  const incorrectAnswers = wrongAnswers.filter((a) => a.userAnswer !== SKIPPED_MARKER);
-  // Auto-show review if there are wrong or skipped answers
-  const [showReview, setShowReview] = useState(wrongAnswers.length > 0);
-
-  const getLevelEmoji = (level: string) => {
-    switch (level) {
-      case 'Expert':
-        return '👑';
-      case 'Advanced':
-        return '🌟';
-      case 'Intermediate':
-        return '💪';
-      case 'Knows Basics':
-        return '📚';
-      default:
-        return '🎓';
-    }
-  };
-
-  const getLevelColor = (level: string) => {
-    switch (level) {
-      case 'Expert':
-        return 'text-gold';
-      case 'Advanced':
-        return 'text-purple-400';
-      case 'Intermediate':
-        return 'text-blue-400';
-      case 'Knows Basics':
-        return 'text-green-400';
-      default:
-        return 'text-gray-400';
-    }
-  };
-
-  // When review is shown, don't use fixed footer so user can scroll to see all content
-  const useFixedFooter = !showReview;
-
+  const skipped = feedback.filter(answer => answer.userAnswer === SKIPPED_MARKER).length;
+  const mistakes = feedback.filter(answer => !answer.isCorrect);
+  const [showReview, setShowReview] = useState(false);
   return (
-    <div className={cn('min-h-screen bg-background p-4 sm:p-6', useFixedFooter ? 'pb-40' : 'pb-6')}>
-      <div className="max-w-2xl mx-auto">
-        {/* Celebration header */}
-        <div className="card felt-bg text-center mb-6">
-          <div className="text-6xl mb-4">{getLevelEmoji(result.level)}</div>
-          <h1 className="text-2xl font-bold text-white mb-2">
-            Test Complete!
-          </h1>
-          <p className={cn('text-xl font-semibold', getLevelColor(result.level))}>
-            You're starting as: {result.level}
-          </p>
-        </div>
-
-        {/* Stats - simplified */}
-        <div className="grid grid-cols-2 gap-4 mb-6">
-          <div className="card text-center">
-            <div className="text-3xl font-bold text-green-400">
-              {result.score}/{result.totalQuestions}
-            </div>
-            <div className="text-sm text-muted-foreground">Questions Correct</div>
-          </div>
-          <div className="card text-center">
-            <div className="text-3xl font-bold text-blue-400">
-              {result.modulesUnlocked}
-            </div>
-            <div className="text-sm text-muted-foreground">
-              Module{result.modulesUnlocked !== 1 ? 's' : ''} Unlocked
-            </div>
-          </div>
-        </div>
-
-        {/* Answer summary visual bar */}
-        {feedback.length > 0 && (
-          <div className="card mb-6">
-            <h2 className="text-lg font-semibold text-white mb-4">
-              Answer Summary
-            </h2>
-            <div className="flex gap-1 mb-3">
-              {feedback.map((answer, i) => (
-                <div
-                  key={i}
-                  className={cn(
-                    'flex-1 h-3 rounded-full flex items-center justify-center',
-                    answer.isCorrect
-                      ? 'bg-green-500'
-                      : answer.userAnswer === SKIPPED_MARKER
-                      ? 'bg-yellow-500'
-                      : 'bg-red-500'
-                  )}
-                >
-                  <span className="text-[10px] font-bold text-white">
-                    {i + 1}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="flex justify-between text-sm text-muted-foreground flex-wrap gap-2">
-              <span className="flex items-center gap-1">
-                <CheckCircle className="w-4 h-4 text-green-400" />
-                {feedback.filter((a) => a.isCorrect).length} correct
-              </span>
-              {skippedAnswers.length > 0 && (
-                <span className="flex items-center gap-1">
-                  <MinusCircle className="w-4 h-4 text-yellow-400" />
-                  {skippedAnswers.length} skipped
-                </span>
-              )}
-              {incorrectAnswers.length > 0 && (
-                <span className="flex items-center gap-1">
-                  <XCircle className="w-4 h-4 text-red-400" />
-                  {incorrectAnswers.length} incorrect
-                </span>
-              )}
-            </div>
-          </div>
+    <main className="max-w-2xl mx-auto px-4 py-10 sm:py-16">
+      <div className="text-center">
+        <p className="mb-3 text-sm font-medium text-gold">Placement test · {result.level}</p>
+        <h1 className="page-title"><span>{result.score}/{result.totalQuestions}</span> correct</h1>
+        <p className="page-subtitle mt-2">
+          {result.modulesUnlocked ? `${result.modulesUnlocked} ${result.modulesUnlocked === 1 ? 'module' : 'modules'} available` : 'Your score is saved'}
+          {result.xpGranted ? ` · +${result.xpGranted.toLocaleString()} XP` : ''}
+        </p>
+      </div>
+      <div className="my-6">
+        <ResultStrip answers={feedback.map(a => a.isCorrect ? 'correct' : a.userAnswer === SKIPPED_MARKER ? 'skipped' : 'incorrect')} />
+        <p className="text-center text-sm text-muted-foreground mt-3">
+          {result.score} correct · {mistakes.length - skipped} incorrect · {skipped} skipped
+        </p>
+      </div>
+      <div className="mx-auto max-w-sm text-center">
+        <button onClick={onContinue} className="btn-primary w-full gap-2">
+          Go to Dashboard <ArrowRight className="size-5" aria-hidden="true" />
+        </button>
+        {mistakes.length > 0 && (
+          <button onClick={() => setShowReview(!showReview)} aria-expanded={showReview} className="btn-ghost w-full mt-2">
+            {showReview ? 'Hide Review' : `Review Answers (${mistakes.length})`}
+          </button>
         )}
-
-        {/* Detailed review of wrong answers only */}
-        {showReview && wrongAnswers.length > 0 && (
-          <div className="space-y-4 mb-6">
-            {feedback
-              .map((answer, originalIndex) => ({ answer, originalIndex }))
-              .filter(({ answer }) => !answer.isCorrect)
-              .map(({ answer, originalIndex }) => {
-                const question = questions.find((q) => q.id === answer.questionId);
-                const content = question?.content as Record<string, unknown> | undefined;
-                const questionText = answer.questionText || (content?.question as string);
-                const situation = content?.situation as string | undefined;
-                const setup = content?.setup as string | undefined;
-                const options = content?.options as string[] | undefined;
-
-                // Check if this question was skipped
-                const isSkipped = answer.userAnswer === SKIPPED_MARKER;
-
-                // For hand comparison questions, get the hand names
-                const isHandCompare = question?.type === 'HAND_COMPARE';
-                const hand1 = content?.hand1 as { cards: string[]; name: string } | undefined;
-                const hand2 = content?.hand2 as { cards: string[]; name: string } | undefined;
-
-                // Get display text for user's answer
-                const getUserAnswerDisplay = () => {
-                  if (isSkipped) return null;
-                  if (isHandCompare && hand1 && hand2) {
-                    return answer.userAnswer === 'hand1' ? hand1.name : hand2.name;
-                  }
-                  // Return the user's answer, or a meaningful fallback
-                  if (answer.userAnswer && answer.userAnswer.trim()) {
-                    return answer.userAnswer;
-                  }
-                  return null; // Will be handled by the display logic
-                };
-
-                // Get display text for correct answer
-                const getCorrectAnswerDisplay = () => {
-                  if (isHandCompare && hand1 && hand2) {
-                    return answer.correctAnswer === 'hand1' ? hand1.name : hand2.name;
-                  }
-                  return answer.correctAnswer;
-                };
-
-                const userAnswerDisplay = getUserAnswerDisplay();
-
-                return (
-                  <div
-                    key={answer.questionId}
-                    className={cn(
-                      'card border-l-4',
-                      isSkipped ? 'border-l-yellow-500' : 'border-l-red-500'
-                    )}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm text-muted-foreground">
-                        Question {originalIndex + 1}
-                      </span>
-                      {isSkipped && (
-                        <span className="text-xs px-2 py-1 rounded bg-yellow-500/20 text-yellow-400">
-                          Skipped
-                        </span>
-                      )}
-                    </div>
-
-                    {/* Situation/setup context */}
-                    {(situation || setup) && (
-                      <div className="bg-background-tertiary rounded-lg p-3 mb-3 text-sm text-muted-foreground">
-                        {situation || setup}
-                      </div>
-                    )}
-
-                    {/* Question text */}
-                    {questionText && (
-                      <p className="text-white font-medium mb-4">{questionText}</p>
-                    )}
-
-                    {/* For hand compare questions, show the cards */}
-                    {isHandCompare && hand1 && hand2 && (
-                      <div className="grid sm:grid-cols-2 gap-4 mb-4">
-                        {[
-                          { hand: hand1, value: 'hand1' },
-                          { hand: hand2, value: 'hand2' },
-                        ].map(({ hand, value }) => (
-                          <div
-                            key={value}
-                            className={cn(
-                              'p-3 rounded-lg border-2',
-                              answer.correctAnswer === value
-                                ? 'border-green-500 bg-green-500/10'
-                                : !isSkipped && answer.userAnswer === value
-                                ? 'border-red-500 bg-red-500/10'
-                                : 'border-border'
-                            )}
-                          >
-                            <div className="text-sm text-muted-foreground mb-2 text-center">
-                              {hand.name}
-                            </div>
-                            <div className="flex justify-center gap-1 flex-wrap">
-                              {hand.cards.map((card, i) => (
-                                <PlayingCard key={i} card={card} size="sm" />
-                              ))}
-                            </div>
-                            {answer.correctAnswer === value && (
-                              <div className="text-center mt-2 text-green-400 text-sm font-medium">
-                                ✓ Correct
-                              </div>
-                            )}
-                            {!isSkipped && answer.userAnswer === value && answer.correctAnswer !== value && (
-                              <div className="text-center mt-2 text-red-400 text-sm font-medium">
-                                ✗ Your pick
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* For non-hand-compare questions, show text answers */}
-                    {!isHandCompare && (
-                      <div className="space-y-2 mb-4">
-                        {isSkipped ? (
-                          <div className="flex items-center gap-2">
-                            <MinusCircle className="w-4 h-4 text-yellow-400 flex-shrink-0" />
-                            <span className="text-yellow-400 italic">Question skipped</span>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <XCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
-                            <span className="text-red-400">
-                              You chose:{' '}
-                              {userAnswerDisplay ? (
-                                <span className="line-through">{userAnswerDisplay}</span>
-                              ) : (
-                                <span className="italic text-red-400/70">(no answer recorded)</span>
-                              )}
-                            </span>
-                          </div>
-                        )}
-                        <div className="flex items-center gap-2">
-                          <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0" />
-                          <span className="text-green-400">Correct: {getCorrectAnswerDisplay()}</span>
-                        </div>
-                        {/* Show available options for context if user answer wasn't recorded */}
-                        {!userAnswerDisplay && !isSkipped && options && options.length > 0 && (
-                          <div className="text-xs text-muted-foreground mt-2">
-                            Options were: {options.join(' / ')}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Explanation */}
-                    <p className="text-muted-foreground text-sm">
-                      {answer.explanation}
-                    </p>
-                  </div>
-                );
-              })}
-          </div>
-        )}
-
-        {/* Action buttons - fixed when review hidden, inline when review shown */}
-        <div className={cn(
-          'p-4 bg-background',
-          useFixedFooter
-            ? 'fixed bottom-0 left-0 right-0 border-t border-border'
-            : 'mt-6'
-        )}>
-          <div className={cn('space-y-3', useFixedFooter && 'max-w-2xl mx-auto')}>
-            {wrongAnswers.length > 0 && (
-              <button
-                onClick={() => setShowReview(!showReview)}
-                className="btn-secondary w-full py-4 text-lg"
-              >
-                {showReview ? (
-                  <>
-                    <ChevronUp className="w-5 h-5 mr-2" />
-                    Hide Review
-                  </>
-                ) : (
-                  <>
-                    <BookOpen className="w-5 h-5 mr-2" />
-                    Review Answers ({incorrectAnswers.length > 0 ? `${incorrectAnswers.length} wrong` : ''}{incorrectAnswers.length > 0 && skippedAnswers.length > 0 ? ', ' : ''}{skippedAnswers.length > 0 ? `${skippedAnswers.length} skipped` : ''})
-                  </>
-                )}
-              </button>
-            )}
-            <button
-              onClick={onContinue}
-              className="btn-primary w-full py-4 text-lg"
-            >
-              Go to Dashboard
-              <ArrowRight className="w-5 h-5 ml-2" />
-            </button>
-          </div>
-        </div>
       </div>
-    </div>
-  );
-}
-
-interface QuestionDisplayProps {
-  question: PlacementQuestion;
-  selectedAnswer: string | null;
-  onSelect: (answer: string) => void;
-  disabled?: boolean;
-}
-
-const QuestionDisplay = memo(function QuestionDisplay({
-  question,
-  selectedAnswer,
-  onSelect,
-  disabled,
-}: QuestionDisplayProps) {
-  const content = question.content as Record<string, unknown>;
-
-  // Hand comparison questions
-  if (question.type === 'HAND_COMPARE') {
-    const hand1 = content.hand1 as { cards: string[]; name: string };
-    const hand2 = content.hand2 as { cards: string[]; name: string };
-
-    return (
-      <div>
-        <div className="text-xs text-muted-foreground mb-2">
-          {question.moduleName}
-        </div>
-        <h2 className="text-lg font-semibold text-white mb-6 text-center">
-          {content.question as string}
-        </h2>
-        <div className="grid md:grid-cols-2 gap-6">
-          {[
-            { hand: hand1, value: 'hand1' },
-            { hand: hand2, value: 'hand2' },
-          ].map(({ hand, value }, index) => (
-            <button
-              key={value}
-              onClick={() => onSelect(value)}
-              disabled={disabled}
-              className={cn(
-                'p-2 sm:p-4 rounded-xl border-2 transition-all',
-                selectedAnswer === value
-                  ? 'border-gold bg-gold/10'
-                  : 'border-border hover:border-gold/50',
-                disabled && 'opacity-50 cursor-not-allowed'
-              )}
-            >
-              <div className="text-sm text-muted-foreground mb-2">
-                Hand {index + 1}
-              </div>
-              <div className="flex justify-center gap-1 flex-wrap">
-                {hand.cards.map((card, i) => (
-                  <PlayingCard key={i} card={card} size="sm" />
-                ))}
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  // Multiple choice questions
-  const options = content.options as string[];
-  const questionText = content.question as string;
-  const situation = content.situation as string | undefined;
-  const setup = content.setup as string | undefined;
-  const hand = Array.isArray(content.hand) ? content.hand : (content.hand as { cards?: string[] })?.cards;
-  const board = content.board as string[] | undefined;
-
-  return (
-    <div>
-      <div className="text-xs text-muted-foreground mb-2">
-        {question.moduleName}
-      </div>
-
-      {/* Show situation/setup context if present */}
-      {(situation || setup) && (
-        <div className="bg-background-tertiary rounded-lg p-3 mb-4 text-sm text-muted-foreground">
-          {situation || setup}
+      {showReview && (
+        <div className="mt-4 space-y-5">
+          {feedback.map((answer, i) => {
+            const question = questions.find(q => q.id === answer.questionId);
+            if (!question || answer.isCorrect) return null;
+            const skipped = answer.userAnswer === SKIPPED_MARKER;
+            return (
+              <section key={answer.questionId} className="card px-3 sm:px-5">
+                <p className="mb-3 text-sm text-muted-foreground">Question {i + 1} · {skipped ? 'Skipped' : 'Incorrect'}</p>
+                <LearningQuestion question={question} selectedAnswer={skipped ? null : answer.userAnswer}
+                  correctAnswer={answer.correctAnswer} onSelect={() => {}} disabled />
+                <p className="mt-4 leading-relaxed text-muted-foreground">{answer.explanation}</p>
+              </section>
+            );
+          })}
+          <button className="btn-secondary w-full" onClick={onContinue}>Continue to lessons</button>
         </div>
       )}
-
-      <h2 className="text-lg font-semibold text-white mb-6">{questionText}</h2>
-
-      {[hand, board].map((cards, index) => cards?.length ? (
-        <div key={index} className="mb-4 text-center">
-          <p className="text-sm text-muted-foreground mb-2">{index ? 'Board' : 'Your hand'}</p>
-          <div className="flex justify-center gap-1">
-            {cards.map(card => <PlayingCard key={card} card={card} size="sm" />)}
-          </div>
-        </div>
-      ) : null)}
-
-      {/* Options */}
-      <div className="space-y-3">
-        {options.map((option) => (
-          <button
-            key={option}
-            onClick={() => onSelect(option)}
-            disabled={disabled}
-            className={cn(
-              'w-full p-4 rounded-xl border-2 text-left transition-all',
-              selectedAnswer === option
-                ? 'border-gold bg-gold/10'
-                : 'border-border hover:border-gold/50',
-              disabled && 'opacity-50 cursor-not-allowed'
-            )}
-          >
-            <span className="text-white">{option}</span>
-          </button>
-        ))}
-      </div>
-    </div>
+    </main>
   );
-});
+}

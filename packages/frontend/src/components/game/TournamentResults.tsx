@@ -6,6 +6,7 @@ import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right';
 
 interface TournamentResultsProps {
   placement: number;
+  tied?: boolean;
   totalPlayers: number;
   totalHandsPlayed: number;
   blindLevelReached: number;
@@ -24,6 +25,7 @@ const PLACEMENT_STYLES: Record<number, { label: string; color: string; bg: strin
 
 export default function TournamentResults({
   placement,
+  tied,
   totalPlayers,
   totalHandsPlayed,
   blindLevelReached,
@@ -48,7 +50,7 @@ export default function TournamentResults({
         ) : (
           <Medal className={cn('w-16 h-16 mx-auto mb-3', style.color)} />
         )}
-        <h1 className={cn('text-3xl font-bold mb-1', style.color)}>{style.label}</h1>
+        <h1 className={cn('text-3xl font-bold mb-1', style.color)}>{tied && 'Tied for '}{style.label}</h1>
         <p className="text-muted-foreground text-sm">
           Out of {totalPlayers} players
         </p>
@@ -65,23 +67,12 @@ export default function TournamentResults({
         </div>
       </div>
 
-      {/* Elimination Order */}
       {eliminatedPlayers.length > 0 && (
-        <div className="card space-y-2">
-          <h3 className="text-white font-semibold text-sm">Elimination Order</h3>
-          <div className="space-y-1">
-            {eliminatedPlayers.map((name, i) => (
-              <div key={i} className="flex items-center gap-2 text-sm">
-                <span className="text-muted-foreground w-6">{i + 1}.</span>
-                <span className="text-gray-300">{name}</span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <p className="text-sm text-muted-foreground">Eliminated · {eliminatedPlayers.join(', ')}</p>
       )}
 
       {/* Actions */}
-      <div className="flex gap-4">
+      <div className="flex flex-col sm:flex-row gap-3">
         <button
           onClick={onNewTournament}
           className="flex-1 btn-primary py-3 flex items-center justify-center gap-2"

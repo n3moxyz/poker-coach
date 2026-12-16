@@ -58,47 +58,12 @@ export function reconstructReplayState(
   const totalActions = record.actions.length;
   const clampedIndex = Math.max(-1, Math.min(actionIndex, totalActions - 1));
 
-  // Initialize players from the record
-  // We need to figure out starting chips. Since we have chipDelta and final state,
-  // we can work backward. But we also have pot and actions to reconstruct forward.
-  // Simplest: sum all amounts each player bet, add back chipDelta to get start chips.
-  const playerBets: Record<string, number> = {};
-  for (const action of record.actions) {
-    playerBets[action.playerId] = (playerBets[action.playerId] || 0) + action.amount;
-  }
-
-  // Starting chips = final chips + total bets - winnings
-  // final chips = startChips - totalBets + winnings
-  // startChips = (chipDelta - winnings + totalBets) ... this is circular
-  // Better: startChips = -chipDelta + totalBets + startChips...
-  // Actually: chipDelta = finalChips - startChips, and finalChips = startChips - totalBets + winnings
-  // So: startChips = totalBets - chipDelta + startChips => doesn't help
-  //
-  // Use: startChips can be estimated as totalBets + max(0, -chipDelta) for losers,
-  // or we can just use a reasonable default. The record doesn't store starting chips.
-  // Let's infer: for a player, if they lost X (chipDelta = -X), they bet X total and won 0.
-  // If they won Y, they bet some and won pot share.
-  //
-  // Simpler approach: startChips = totalBets - chipDelta  (works for losers: bets - (-loss) = bets + loss = bets + bets = 2*bets... no)
-  // Actually chipDelta = (winnings from pot) - (total amount bet)
-  // So: startChips doesn't matter for display if we just track relative changes.
-  // Let's use a dummy start (e.g., 200) and adjust forward. Or better, we know the pot
-  // was the sum of all bets. Let's just track chips as "startChips - bets so far + winnings so far".
-
-  // Approach: assign startChips as totalAmountBet - chipDelta for each player
-  // chipDelta = wonFromPot - totalBet => wonFromPot = chipDelta + totalBet
-  // startChips: we don't know, but display doesn't need absolute values — we can set
-  // startChips = 200 (or derive from record pot). Let's approximate by using
-  // totalBet (what they bet) to ensure chips never go negative during replay.
-  // Safe default: max bet across all players * 5 or 200, whichever is larger.
-  const maxBet = Math.max(...Object.values(playerBets), 1);
-  const defaultStart = Math.max(200, maxBet * 3);
-
+  // Older records lack stacks. The table omits their amounts instead of inventing them.
   const players: ReplayPlayerState[] = record.players.map((p) => ({
     id: p.id,
     name: p.name,
     cards: p.cards,
-    chips: defaultStart,
+    chips: (record.startingChips?.[p.id] ?? 0) - (record.antes?.[p.id] ?? 0),
     currentBet: 0,
     hasFolded: false,
     isAllIn: false,
@@ -106,7 +71,7 @@ export function reconstructReplayState(
     aiStyle: p.aiStyle,
   }));
 
-  let pot = 0;
+  let pot = Object.values(record.antes ?? {}).reduce((sum, amount) => sum + amount, 0);
   let currentPhase: GamePhase = 'preflop';
 
   // Replay actions up to clampedIndex
@@ -137,7 +102,7 @@ export function reconstructReplayState(
         player.chips -= action.amount;
         player.currentBet += action.amount;
         pot += action.amount;
-        if (action.action === 'all-in' || player.chips <= 0) {
+        if (action.action === 'all-in' || (record.startingChips && player.chips <= 0)) {
           player.isAllIn = true;
           player.chips = Math.max(0, player.chips);
         }
@@ -146,12 +111,19 @@ export function reconstructReplayState(
   }
 
   const action = clampedIndex >= 0 ? record.actions[clampedIndex] : null;
-  const phase = action ? (action.phase as GamePhase) : 'preflop';
+  const finished = clampedIndex === totalActions - 1 && totalActions > 0;
+  const phase = action ? action.phase : 'preflop';
+  const runout = finished && players.filter(p => !p.hasFolded).length > 1;
+  if (finished && record.startingChips) {
+    players.forEach((player, i) => {
+      player.chips = record.startingChips![player.id] + record.players[i].chipDelta;
+    });
+  }
 
   return {
     players,
-    communityCards: getVisibleBoard(record.communityCards, phase),
-    pot,
+    communityCards: runout ? record.communityCards : getVisibleBoard(record.communityCards, phase),
+    pot: finished ? record.pot : pot,
     phase,
     currentAction: action,
     actionIndex: clampedIndex,

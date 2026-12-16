@@ -707,3 +707,13 @@ The frontend uses Rolldown groups for React, UI and query libraries. The old obj
 ### Clerk player identity
 
 A Clerk instance change gives returning players new sign-in IDs. The backend keeps a private list of verified links to the original players. It uses the verified session to select the player. The browser uses the synced player ID to resume a saved drill. See [migration and recovery](docs/solutions/clerk-player-identity.md).
+
+### Player journeys and interface · 16 December 2026
+
+This pass replaces the earlier dashboard and navigation described above. The dashboard offers one next lesson, three nearby modules and table practice. AppShell owns page spacing and focus. A narrow screen has four direct links and a More menu. A modal must isolate its keyboard events from the table and practice shortcuts.
+
+Placement and practice share LearningQuestion. The saved review uses the question content from the results API. Older responses still show text. Submission recovery checks the saved placement before retry. See [journey recovery](docs/solutions/journey-recovery.md).
+
+The table stores starting stacks, antes and actions. The replay reconstructs each street from the recorded amounts. Old hands can lack starting stacks, so the replay omits those values. The summary separates hand XP from achievement XP. Strategy grades are coaching estimates. Equity estimates use random hands, with opponents counted at the player’s decision.
+
+Use the isolated browser journey, curriculum, identity and gameplay tests in [README](README.md). The new gameplay tests cover side pots, odd chips, late turns, rebuys, blind changes and tournament endings.

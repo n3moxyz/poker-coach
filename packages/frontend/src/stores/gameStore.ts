@@ -6,10 +6,8 @@ import {
   createDeck,
   shuffleDeck,
   dealCards,
-  evaluateHand,
-  determineWinners,
   cardToString,
-} from '@/lib/poker';
+} from '../lib/poker';
 import {
   type AIDifficulty,
   type AIPlayer,
@@ -17,9 +15,10 @@ import {
   makeAIDecision,
   getPosition,
   getStyleLabel,
-} from '@/lib/aiOpponents';
-import { type CoachingFeedback, evaluateAction, calculateHandGrade } from '@/lib/coaching';
-import { sounds } from '@/lib/sounds';
+} from '../lib/aiOpponents';
+import { type CoachingFeedback, evaluateAction, calculateHandGrade } from '../lib/coaching';
+import { minimumRaiseTo, settleHand } from '../lib/tableRules';
+import { sounds } from '../lib/sounds';
 
 export type GamePhase = 'setup' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown' | 'summary';
 export type GameMode = 'hand-by-hand' | 'cash-game' | 'tournament';
@@ -73,6 +72,11 @@ export interface PlayerState {
 export interface HandRecord {
   id: string;
   actions: HandAction[];
+  dealerIndex?: number;
+  startingChips?: Record<string, number>;
+  antes?: Record<string, number>;
+  savedXp?: number;
+  awardXp?: number;
   communityCards: string[];
   players: { id: string; name: string; cards: string[]; chipDelta: number; aiStyle?: string }[];
   winners: string[];
@@ -111,6 +115,7 @@ interface GameState {
   lastRaiseIndex: number;
   actedThisRound: Set<string>;
   handStartChips: Record<string, number>;
+  antes: Record<string, number>;
 
   // History
   handActions: HandAction[];
@@ -133,6 +138,7 @@ interface GameState {
 
   // UI state
   isProcessingAI: boolean;
+  fastForward: boolean;
 
   // Actions
   updateConfig: (config: Partial<GameConfig>) => void;
@@ -145,7 +151,7 @@ interface GameState {
   playerAllIn: () => void;
   newHand: () => void;
   resetGame: () => void;
-  addSessionXp: (xp: number) => void;
+  addSessionXp: (handId: string, xp: number, awardXp?: number) => void;
   doRebuy: () => void;
 
   // Internal
@@ -176,6 +182,14 @@ function getNonFoldedPlayers(players: PlayerState[]): PlayerState[] {
   return players.filter((p) => !p.hasFolded);
 }
 
+// A delayed opponent must never act after exit or in a replacement hand.
+function scheduleAI(get: () => GameState, delay = 600) {
+  const actions = get().handActions;
+  setTimeout(() => {
+    if (get().handActions === actions) get()._processAITurn();
+  }, get().fastForward ? 0 : delay);
+}
+
 export const useGameStore = create<GameState>((set, get) => ({
   config: DEFAULT_CONFIG,
   phase: 'setup',
@@ -188,7 +202,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   dealerIndex: 0,
   lastRaiseIndex: -1,
   actedThisRound: new Set(),
-  handStartChips: {},
+  handStartChips: {}, antes: {},
   handActions: [],
   handHistory: [],
   feedbacks: [],
@@ -202,6 +216,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   rebuyCount: 0,
   sessionXpEarned: 0,
   needsRebuy: false,
+  fastForward: false,
   isProcessingAI: false,
 
   updateConfig: (partial) => {
@@ -267,7 +282,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   newHand: () => {
     const state = get();
-    const { config, players, dealerIndex } = state;
+    const { config, players } = state;
 
     // Hand-by-hand: reset ALL player chips to starting amount
     let basePlayers = players;
@@ -292,7 +307,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const human = activePlayers.find((p) => p.isHuman);
       if (!human) {
         // Human busted — set placement
-        const placement = activePlayers.length + 1;
+        const largerStacks = resetPlayers.filter(p => !p.chips && state.handStartChips[p.id] > state.handStartChips.human);
+        const placement = activePlayers.length + largerStacks.length + 1;
         set({ tournamentFinished: true, tournamentPlacement: placement, phase: 'showdown' });
         return;
       }
@@ -330,36 +346,30 @@ export const useGameStore = create<GameState>((set, get) => ({
       return;
     }
 
-    // Tournament: advance blind level if needed
-    let currentSmallBlind = config.smallBlind;
-    let currentBigBlind = config.bigBlind;
+    // Move the button once, skipping eliminated seats. Snapshot before antes.
+    const nextSeat = state.totalHandsPlayed === 0 ? 0 : (state.dealerIndex + 1) % players.length;
+    let dealerIndex = activePlayers.findIndex(p => players.findIndex(old => old.id === p.id) >= nextSeat);
+    if (dealerIndex < 0) dealerIndex = 0;
+    const handStartChips = Object.fromEntries(activePlayers.map(p => [p.id, p.chips]));
+    const antes: Record<string, number> = {};
+    let { smallBlind: currentSmallBlind, bigBlind: currentBigBlind } = config;
     let antePot = 0;
     let newBlindLevel = state.currentBlindLevel;
     let newHandsAtLevel = state.handsAtCurrentLevel;
-
     if (config.gameMode === 'tournament') {
-      newHandsAtLevel += 1;
-      if (newHandsAtLevel >= config.handsPerLevel && newBlindLevel < config.blindSchedule.length - 1) {
-        newBlindLevel += 1;
-        newHandsAtLevel = 0;
-      }
-      const level = config.blindSchedule[Math.min(newBlindLevel, config.blindSchedule.length - 1)];
+      newBlindLevel = Math.min(Math.floor(state.totalHandsPlayed / config.handsPerLevel), config.blindSchedule.length - 1);
+      newHandsAtLevel = state.totalHandsPlayed % config.handsPerLevel + 1;
+      const level = config.blindSchedule[newBlindLevel];
       currentSmallBlind = level.smallBlind;
       currentBigBlind = level.bigBlind;
-
-      // Post antes
-      if (level.ante > 0) {
-        for (const p of activePlayers) {
-          const anteAmount = Math.min(level.ante, p.chips);
-          p.chips -= anteAmount;
-          antePot += anteAmount;
-          if (p.chips === 0) p.isAllIn = true;
-        }
+      for (const p of activePlayers) {
+        const ante = Math.min(level.ante, p.chips);
+        antes[p.id] = ante;
+        p.chips -= ante;
+        antePot += ante;
+        if (!p.chips) p.isAllIn = true;
       }
     }
-
-    // Snapshot chips before any bets for accurate chipDelta at showdown
-    const handStartChips = Object.fromEntries(activePlayers.map((p) => [p.id, p.chips]));
 
     // Deal cards
     let deck = shuffleDeck(createDeck());
@@ -405,7 +415,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       communityCards: [],
       deck,
       pot: sbAmount + bbAmount + antePot,
-      currentBet: bbAmount,
+      currentBet: currentBigBlind,
+      dealerIndex, antes,
       activePlayerIndex: utgIdx,
       lastRaiseIndex: bbIdx,
       actedThisRound: new Set(),
@@ -414,6 +425,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       feedbacks: [],
       latestFeedback: null,
       phase: 'preflop',
+      fastForward: false,
       isProcessingAI: false,
       needsRebuy: false,
       totalHandsPlayed: state.totalHandsPlayed + 1,
@@ -425,9 +437,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       } : {}),
     });
 
-    // If first player is AI, process their turn
-    if (!activePlayers[utgIdx].hasFolded && !activePlayers[utgIdx].isAllIn && !activePlayers[utgIdx].isHuman) {
-      setTimeout(() => get()._processAITurn(), 600);
+    if (activePlayers[utgIdx].isAllIn || activePlayers.filter(p => !p.isAllIn).length <= 1) {
+      set({ activePlayerIndex: bbIdx });
+      get()._advanceToNextPlayer();
+    } else if (!activePlayers[utgIdx].isHuman) {
+      scheduleAI(get);
     }
   },
 
@@ -466,38 +480,9 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   playerFoldAndSkip: () => {
-    const { players, activePlayerIndex, phase } = get();
-    const player = players[activePlayerIndex];
-    if (!player.isHuman) return;
-    sounds.fold();
-
-    const updated = players.map((p, i) =>
-      i === activePlayerIndex ? { ...p, hasFolded: true } : p
-    );
-
-    const feedback = {
-      ...evaluateAction(
-        { action: 'fold', amount: 0 },
-        buildCoachingCtx(player, get())
-      ),
-      phase: phase as CoachingFeedback['phase'],
-      playerAction: 'fold',
-    };
-
-    const action: HandAction = {
-      playerId: player.id, playerName: player.name,
-      action: 'fold', amount: 0, phase, timestamp: Date.now(),
-    };
-
-    set((s) => ({
-      players: updated,
-      handActions: [...s.handActions, action],
-      feedbacks: [...s.feedbacks, feedback],
-      latestFeedback: feedback,
-    }));
-
-    // Skip directly to showdown instead of continuing AI turns
-    get()._goToShowdown();
+    // Play out the same decisions as "Watch" without waiting between opponents.
+    set({ fastForward: true });
+    get().playerFold();
   },
 
   playerCheck: () => {
@@ -576,7 +561,8 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (!player.isHuman) return;
     sounds.raise();
 
-    const totalBet = amount; // "raise to" amount
+    if (!Number.isInteger(amount) || amount < minimumRaiseTo(get().handActions, phase, get().config.bigBlind)) return;
+    const totalBet = amount;
     const additional = totalBet - player.currentBet;
     if (additional <= 0 || additional > player.chips) return;
 
@@ -663,10 +649,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     const { config } = state;
     const player = players[activePlayerIndex];
 
-    if (!player || player.isHuman || player.hasFolded || player.isAllIn) {
-      get()._advanceToNextPlayer();
-      return;
-    }
+    if (!player || player.isHuman || player.hasFolded || player.isAllIn) return;
 
     set({ isProcessingAI: true });
 
@@ -693,6 +676,15 @@ export const useGameStore = create<GameState>((set, get) => ({
     // Apply decision
     const toCall = currentBet - player.currentBet;
 
+    if ((decision.action === 'raise' || decision.action === 'all-in') &&
+        !activePlayers.some(p => p.id !== player.id && !p.isAllIn)) {
+      decision.action = toCall > 0 ? 'call' : 'check';
+    }
+    if (decision.action === 'raise') {
+      const minimum = minimumRaiseTo(state.handActions, phase, config.bigBlind);
+      decision.amount = Math.max(minimum, Math.round(decision.amount));
+      if (decision.amount >= player.currentBet + player.chips) decision.action = 'all-in';
+    }
     let updatedPlayers = [...players];
     let newPot = pot;
     let newCurrentBet = currentBet;
@@ -797,6 +789,10 @@ export const useGameStore = create<GameState>((set, get) => ({
     const canAct = players.filter((p) => !p.hasFolded && !p.isAllIn);
     const allActed = canAct.every((p) => actedThisRound.has(p.id));
 
+    if (canAct.length <= 1 && canAct.every(p => nonFolded.every(o => o.currentBet <= p.currentBet))) {
+      get()._goToShowdown();
+      return;
+    }
     if (allActed || checked >= n) {
       get()._advancePhase();
       return;
@@ -808,7 +804,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     const nextPlayer = players[nextIdx];
     if (nextPlayer && !nextPlayer.isHuman && !nextPlayer.hasFolded && !nextPlayer.isAllIn) {
       const delay = 500 + Math.random() * 1000;
-      setTimeout(() => get()._processAITurn(), delay);
+      scheduleAI(get, delay);
     }
   },
 
@@ -885,83 +881,26 @@ export const useGameStore = create<GameState>((set, get) => ({
     // If first player is AI, process their turn
     const firstPlayer = resetPlayers[firstActIdx];
     if (firstPlayer && !firstPlayer.isHuman && !firstPlayer.hasFolded && !firstPlayer.isAllIn) {
-      setTimeout(() => get()._processAITurn(), 600);
+      scheduleAI(get);
     }
   },
 
   _goToShowdown: () => {
     const state = get();
-    let { players, communityCards, pot, deck, feedbacks, handActions } = state;
+    const { players, communityCards, deck, feedbacks, handActions } = state;
 
     // Deal remaining community cards if needed
     let newCommunity = [...communityCards];
     let newDeck = [...deck];
-    while (newCommunity.length < 5) {
+    if (!players.length || state.phase === 'showdown') return;
+    while (getNonFoldedPlayers(players).length > 1 && newCommunity.length < 5 && newDeck.length > 0) {
       const { dealt, remaining } = dealCards(newDeck, 1);
       newCommunity = [...newCommunity, ...dealt];
       newDeck = remaining;
     }
 
-    const nonFolded = getNonFoldedPlayers(players);
-
-    // If only one player remains, they win
-    if (nonFolded.length === 1) {
-      const winner = nonFolded[0];
-      if (winner.isHuman) sounds.win(); else sounds.lose();
-      const updatedPlayers = players.map((p) =>
-        p.id === winner.id ? { ...p, chips: p.chips + pot } : p
-      );
-
-      const grade = calculateHandGrade(feedbacks);
-      const { handStartChips } = state;
-      const record: HandRecord = {
-        id: createHandId(),
-        actions: handActions,
-        communityCards: newCommunity.map(cardToString),
-        players: updatedPlayers.map((p) => ({
-          id: p.id, name: p.name,
-          cards: p.cards.map(cardToString),
-          chipDelta: updatedPlayers.find((up) => up.id === p.id)!.chips - (handStartChips[p.id] || 0),
-          aiStyle: p.aiProfile ? getStyleLabel(p.aiProfile.style) : undefined,
-        })),
-        winners: [winner.name],
-        pot,
-        feedbacks,
-        grade,
-        timestamp: Date.now(),
-      };
-
-      // Track eliminated players in tournament mode
-      const newlyEliminated = state.config.gameMode === 'tournament'
-        ? updatedPlayers.filter((p) => p.chips === 0 && !state.eliminatedPlayers.includes(p.name)).map((p) => p.name)
-        : [];
-
-      set((s) => ({
-        phase: 'showdown',
-        communityCards: newCommunity,
-        players: updatedPlayers,
-        pot: 0,
-        handHistory: [...s.handHistory, record],
-        eliminatedPlayers: [...s.eliminatedPlayers, ...newlyEliminated],
-      }));
-      return;
-    }
-
-    // Evaluate all remaining hands
-    const hands = nonFolded.map((p) => ({
-      player: p,
-      result: evaluateHand([...p.cards, ...newCommunity]),
-    }));
-
-    const winnerIndices = determineWinners(hands.map((h) => h.result));
-    const winnerIds = winnerIndices.map((i) => hands[i].player.id);
-    if (winnerIds.includes('human')) sounds.win(); else sounds.lose();
-    const share = Math.floor(pot / winnerIds.length);
-
-    const updatedPlayers = players.map((p) => ({
-      ...p,
-      chips: winnerIds.includes(p.id) ? p.chips + share : p.chips,
-    }));
+    const { players: updatedPlayers, winners, pot } = settleHand(players, state.handStartChips, newCommunity, state.dealerIndex);
+    if (winners.includes('You')) sounds.win(); else sounds.lose();
 
     const grade = calculateHandGrade(feedbacks);
     const { handStartChips } = state;
@@ -969,6 +908,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     const record: HandRecord = {
       id: createHandId(),
       actions: handActions,
+      startingChips: handStartChips, dealerIndex: state.dealerIndex, antes: state.antes,
       communityCards: newCommunity.map(cardToString),
       players: updatedPlayers.map((p) => ({
         id: p.id, name: p.name,
@@ -976,7 +916,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         chipDelta: p.chips - (handStartChips[p.id] || 0),
         aiStyle: p.aiProfile ? getStyleLabel(p.aiProfile.style) : undefined,
       })),
-      winners: winnerIds.map((id) => updatedPlayers.find((p) => p.id === id)!.name),
+      winners,
       pot,
       feedbacks,
       grade,
@@ -1011,11 +951,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       dealerIndex: 0,
       lastRaiseIndex: -1,
       actedThisRound: new Set(),
-      handStartChips: {},
+      handStartChips: {}, antes: {},
       handActions: [],
       handHistory: [],
       feedbacks: [],
       latestFeedback: null,
+      fastForward: false,
       isProcessingAI: false,
       currentBlindLevel: 0,
       handsAtCurrentLevel: 0,
@@ -1029,8 +970,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  addSessionXp: (xp: number) => {
-    set((s) => ({ sessionXpEarned: s.sessionXpEarned + xp }));
+  addSessionXp: (handId, xp, awardXp = 0) => {
+    const { handHistory, sessionXpEarned } = get();
+    const hand = handHistory[handHistory.length - 1];
+    if (hand?.id !== handId || hand.savedXp !== undefined) return;
+    set({ sessionXpEarned: sessionXpEarned + xp + awardXp, handHistory: [...handHistory.slice(0, -1), { ...hand, savedXp: xp, awardXp }] });
   },
 
   doRebuy: () => {
@@ -1040,10 +984,6 @@ export const useGameStore = create<GameState>((set, get) => ({
       );
       return { players, needsRebuy: false, rebuyCount: s.rebuyCount + 1 };
     });
-    // Rotate dealer and start new hand
-    useGameStore.setState((s) => ({
-      dealerIndex: (s.dealerIndex + 1) % s.players.length,
-    }));
     get().newHand();
   },
 }));

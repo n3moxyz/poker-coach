@@ -312,9 +312,7 @@ export function useResetPlacementTest() {
       return api.resetPlacementTest(token);
     },
     onSuccess: () => {
-      // Invalidate relevant queries after reset
-      queryClient.invalidateQueries({ queryKey: ['placementTestStatus'] });
-      queryClient.removeQueries({ queryKey: ['placementTestResults'] });
+      // Both entry points reload the test. Avoid fetching the deleted results during navigation.
       queryClient.setQueryData(['placementTestStatus'], {
         needsPlacementTest: true,
       });

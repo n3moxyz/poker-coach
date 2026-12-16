@@ -40,6 +40,8 @@ const AI_NAMES = [
   { name: 'Betty', avatar: '⚖️' },
   { name: 'Chris', avatar: '💰' },
   { name: 'Dave', avatar: '🪨' },
+  { name: 'Ravi', avatar: '' },
+  { name: 'June', avatar: '' },
   { name: 'Emma', avatar: '🧮' },
 ];
 
@@ -260,7 +262,8 @@ function hardDecision(
 /** Get position category based on seat and dealer index */
 export function getPosition(seatIndex: number, dealerIndex: number, totalPlayers: number): GameContext['position'] {
   const relative = (seatIndex - dealerIndex + totalPlayers) % totalPlayers;
-  if (relative <= 2) return 'blind'; // SB, BB, UTG
+  if (relative === 0) return 'late'; // Button, including heads-up postflop
+  if (relative <= 2) return 'blind';
   if (relative <= Math.floor(totalPlayers / 2)) return 'early';
   if (relative <= Math.floor(totalPlayers * 0.75)) return 'middle';
   return 'late';

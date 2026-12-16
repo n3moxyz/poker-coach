@@ -12,7 +12,7 @@ export default {
         'felt-light': '#145a38',
         'felt-dark': '#071a11',
         'felt-green': '#0f4028',
-        'felt-border': '#2d5a48',
+        'felt-border': '#426354',
         'felt-rim': '#4a7a65',
         gold: '#f5c518',
         'gold-light': '#ffd84d',
@@ -21,10 +21,10 @@ export default {
         'card-red': '#e03e3e',
         'card-black': '#1a1f26',
         // UI colors
-        border: '#1e3a2f',
+        border: '#263831',
         'border-light': '#2d5a48',
         muted: '#7a838c',
-        'muted-foreground': '#9ba3ab',
+        'muted-foreground': '#b0bdbb',
         // Accent colors for achievements
         'accent-blue': '#3b82f6',
         'accent-purple': '#8b5cf6',

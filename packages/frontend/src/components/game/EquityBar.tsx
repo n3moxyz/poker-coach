@@ -22,9 +22,9 @@ export default function EquityBar({ equity, isComputing, label, size = 'sm' }: E
     <div className="w-full">
       {label && (
         <div className="flex items-center justify-between mb-1">
-          <span className="text-[10px] text-muted-foreground uppercase tracking-wide">{label}</span>
+          <span className="text-xs text-muted-foreground uppercase tracking-wide">{label}</span>
           {equity != null && (
-            <span className="text-[10px] font-bold text-white">{Math.round(equity * 100)}%</span>
+            <span className="text-xs font-bold text-white">{Math.round(equity * 100)}%</span>
           )}
         </div>
       )}

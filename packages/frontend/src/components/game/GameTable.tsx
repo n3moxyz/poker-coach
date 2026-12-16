@@ -4,14 +4,6 @@ import PlayingCard, { CardBack } from '@/components/games/PlayingCard';
 import { type Card, cardToString } from '@/lib/poker';
 import { useFirstHandTooltips } from '@/hooks/useOnboarding';
 
-const CARD_STAGGER_CLASSES = [
-  'animate-scale-in',
-  'animate-stagger-1',
-  'animate-stagger-2',
-  'animate-stagger-3',
-  'animate-stagger-4',
-];
-
 interface TournamentInfo {
   blindLevel: number;
   smallBlind: number;
@@ -30,256 +22,98 @@ interface GameTableProps {
   phase: GamePhase;
   handActions: HandAction[];
   isReplay?: boolean;
+  hideStacks?: boolean;
   tournamentInfo?: TournamentInfo;
 }
 
-// Calculate player positions around an oval table
-function getPlayerPosition(index: number, total: number): { x: number; y: number } {
-  // Place human at bottom center, others distributed clockwise
-  const angle = (index / total) * 2 * Math.PI - Math.PI / 2;
-  return {
-    x: 50 + 37 * Math.cos(angle),
-    y: total === 3 && index !== 0 ? 21 : 50 - 35 * Math.sin(angle),
-  };
-}
-
-// Derive per-player last action in current phase
-function getPlayerLastActions(handActions: HandAction[], phase: GamePhase): Record<string, string> {
-  const actions: Record<string, string> = {};
-  for (const a of handActions) {
-    if (a.phase !== phase || a.action === 'post-blind') continue;
-    switch (a.action) {
-      case 'fold': actions[a.playerId] = 'Fold'; break;
-      case 'check': actions[a.playerId] = 'Check'; break;
-      case 'call': actions[a.playerId] = `Call $${a.amount}`; break;
-      case 'raise': actions[a.playerId] = `Raise $${a.amount}`; break;
-      case 'all-in': actions[a.playerId] = `All-In $${a.amount}`; break;
-    }
-  }
-  return actions;
+function lastAction(player: PlayerState, actions: HandAction[], phase: GamePhase) {
+  if (player.hasFolded) return 'Fold';
+  if (player.isAllIn) return 'All-in';
+  const action = actions.filter(a => a.playerId === player.id && a.phase === phase).pop();
+  if (!action) return '';
+  if (action.action === 'check') return 'Check';
+  if (action.action === 'post-blind') return '$' + action.amount;
+  if (action.action === 'call') return 'Call $' + action.amount;
+  return 'To $' + player.currentBet;
 }
 
 export default function GameTable({
-  players,
-  communityCards,
-  pot,
-  dealerIndex,
-  activePlayerIndex,
-  phase,
-  handActions,
-  isReplay,
-  tournamentInfo,
+  players, communityCards, pot, dealerIndex, activePlayerIndex, phase, handActions,
+  isReplay, hideStacks, tournamentInfo: level,
 }: GameTableProps) {
   const { showTooltips, dismiss } = useFirstHandTooltips();
-  const showOnboarding = showTooltips && !isReplay;
-  const showdown = phase === 'showdown';
-  const lastActions = getPlayerLastActions(handActions, phase);
-
-  return (
-    <div className="relative w-full max-w-3xl mx-auto">
-      {/* Tournament info banner */}
-      {tournamentInfo && (
-        <div className="flex items-center justify-center gap-3 text-xs text-muted-foreground bg-background-tertiary/50 rounded-lg px-3 py-1.5 mb-1">
-          <span className="text-gold font-medium">Level {tournamentInfo.blindLevel + 1}</span>
-          <span>${tournamentInfo.smallBlind}/${tournamentInfo.bigBlind}</span>
-          {tournamentInfo.ante > 0 && <span>Ante ${tournamentInfo.ante}</span>}
-          <span>{tournamentInfo.handsUntilNextLevel} hands to next</span>
-          <span>{tournamentInfo.playersRemaining} players</span>
-        </div>
-      )}
-      <div className="pt-4 pb-4">
-        {/* Poker Table */}
-        <div className="relative w-full aspect-[4/3] min-h-[300px] sm:min-h-[396px] sm:aspect-[16/10] bg-gradient-to-b from-felt-green to-felt-dark rounded-[50%] border-4 sm:border-8 border-felt-border shadow-2xl">
-          <div className="absolute inset-0 rounded-[50%] border-2 sm:border-4 border-felt-rim opacity-50" />
-
-          {/* Community Cards + Pot (pot directly below cards) */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 flex flex-col items-center gap-1 sm:gap-1.5">
-            <div className="flex gap-1 sm:gap-1.5">
-              {communityCards.map((card, i) => (
-                <PlayingCard key={cardToString(card)} card={cardToString(card)} size="xs" className={cn('sm:hidden w-7 h-10 text-xs', CARD_STAGGER_CLASSES[i])} />
-              ))}
-              {communityCards.map((card, i) => (
-                <PlayingCard key={`sm-${cardToString(card)}`} card={cardToString(card)} size="sm" className={cn('hidden sm:block', CARD_STAGGER_CLASSES[i])} />
-              ))}
-              {/* Placeholder slots for upcoming cards */}
-              {Array.from({ length: 5 - communityCards.length }).map((_, i) => (
-                <div
-                  key={`empty-${i}`}
-                  className="w-7 h-10 sm:w-10 sm:h-14 rounded-md border border-white/10 bg-white/5"
-                />
-              ))}
-            </div>
-            {pot > 0 && (
-              <div className="bg-black/60 backdrop-blur-sm rounded-full px-2 sm:px-4 py-0.5 sm:py-1 border border-gold/30 transition-all duration-500 drop-shadow-[0_0_8px_rgba(245,197,24,0.3)]">
-                <span className="text-gold font-bold text-xs sm:text-sm">Pot: ${pot}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Players */}
-          {players.map((player, idx) => {
-            const pos = getPlayerPosition(idx, players.length);
-            const isActive = !isReplay && idx === activePlayerIndex && phase !== 'showdown' && phase !== 'setup';
-            const isDealer = idx === dealerIndex;
-            const isSB = players.length === 2 ? isDealer : idx === (dealerIndex + 1) % players.length;
-            const isBB = players.length === 2 ? !isDealer : idx === (dealerIndex + 2) % players.length;
-
-            return (
-              <div
-                key={player.id}
-                className="absolute -translate-x-1/2 -translate-y-1/2 z-20"
-                style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-              >
-                <div className="relative">
-                  <PositionBadge isDealer={isDealer} isSB={isSB} isBB={isBB} />
-                  <PlayerSeat
-                    player={player}
-                    isActive={isActive}
-                    showCards={player.isHuman || showdown || !!isReplay}
-                  />
-                  <div className="sm:hidden text-center text-[10px] font-semibold text-gold">
-                    {player.hasFolded ? 'Fold' : player.isAllIn ? 'All-in' :
-                      lastActions[player.id] || (player.currentBet > 0 ? '$' + player.currentBet : null)}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Action labels — positioned on the felt between player and board center */}
-          {players.map((player, idx) => {
-            const pos = getPlayerPosition(idx, players.length);
-            const actionLabel = lastActions[player.id];
-            const hasAction = actionLabel || player.hasFolded || player.isAllIn || (player.currentBet > 0 && !player.hasFolded);
-            if (!hasAction) return null;
-
-            // Position a fixed distance from player toward center (50,50)
-            const dx = 50 - pos.x;
-            const dy = 50 - pos.y;
-            const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-            const fixedOffset = 14;
-            const actionX = pos.x + (dx / dist) * fixedOffset;
-            const actionY = pos.y + (dy / dist) * fixedOffset;
-
-            return (
-              <div
-                key={`action-${player.id}`}
-                className="absolute -translate-x-1/2 -translate-y-1/2 z-[15] pointer-events-none hidden sm:flex flex-col items-center"
-                style={{ left: `${actionX}%`, top: `${actionY}%` }}
-              >
-                {player.currentBet > 0 && !player.hasFolded && (
-                  <div className="text-[10px] text-gold font-semibold bg-black/60 backdrop-blur-sm px-2 py-0.5 rounded-full border border-gold/30 whitespace-nowrap">
-                    ${player.currentBet}
-                  </div>
-                )}
-                {actionLabel && !player.hasFolded && !player.isAllIn && (
-                  <div className="text-[9px] sm:text-[10px] text-cyan-400 font-medium italic whitespace-nowrap animate-in fade-in duration-300">
-                    {actionLabel}
-                  </div>
-                )}
-                {player.isAllIn && !player.hasFolded && (
-                  <div className="text-[9px] sm:text-[10px] text-red-400 font-bold uppercase whitespace-nowrap">All-In</div>
-                )}
-                {player.hasFolded && (
-                  <div className="text-[9px] sm:text-[10px] text-gray-500 font-bold uppercase whitespace-nowrap">Fold</div>
-                )}
-              </div>
-            );
-          })}
-
-        </div>
-      </div>
-      {showOnboarding && (
-        <div className="rounded-xl bg-background-secondary border border-gold/30 p-4 text-sm space-y-2">
-          <p><strong className="text-gold">Your hand</strong> · Only you can see your two cards.</p>
-          <p><strong className="text-gold">Community cards</strong> · Everyone shares the cards in the middle. Make the best five-card hand.</p>
-          <button onClick={dismiss} className="btn-primary w-full">Got it, let&#39;s play</button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Position badge (D / SB / BB) floating at top-left corner of player card */
-function PositionBadge({ isDealer, isSB, isBB }: { isDealer: boolean; isSB: boolean; isBB: boolean }) {
-  const badge = isDealer
-    ? { label: isSB ? 'D/SB' : 'D', cls: 'bg-gold text-black' }
-    : isSB
-      ? { label: 'SB', cls: 'bg-orange-500 text-white' }
-      : isBB
-        ? { label: 'BB', cls: 'bg-purple-500 text-white' }
-        : null;
-
-  if (!badge) return null;
-
-  return (
-    <span className={cn(
-      'absolute -top-2 -left-2 z-30 text-[9px] font-bold rounded-full px-1.5 h-4 flex items-center justify-center leading-none shadow-md',
-      badge.cls
-    )}>
-      {badge.label}
-    </span>
-  );
-}
-
-interface PlayerSeatProps {
-  player: PlayerState;
-  isActive: boolean;
-  showCards: boolean;
-}
-
-function PlayerSeat({ player, isActive, showCards }: PlayerSeatProps) {
-  const { hasFolded, isAllIn } = player;
-
-  return (
-    <div
-      className={cn(
-        'flex flex-col items-center gap-0.5 sm:gap-1 p-1 sm:p-2 rounded-lg border-2 transition-all min-w-[60px] sm:min-w-[80px]',
-        hasFolded && 'opacity-40',
-        isActive
-          ? 'border-gold bg-gold/10 ring-2 ring-gold/40 scale-105'
-          : 'border-border-light bg-background-secondary/80',
-        isAllIn && !hasFolded && 'border-red-500 bg-red-500/10'
-      )}
-    >
-      {/* Cards */}
-      <div className="flex gap-0.5">
-        {player.cards.length > 0 ? (
-          showCards ? (
-            <>
-              {player.cards.map((card, i) => (
-                <PlayingCard key={i} card={cardToString(card)} size="xs" className="w-7 h-10 text-xs sm:hidden" />
-              ))}
-              {player.cards.map((card, i) => (
-                <PlayingCard key={`sm-${i}`} card={cardToString(card)} size="sm" className="hidden sm:block" />
-              ))}
-            </>
-          ) : (
-            <>
-              <CardBack size="xs" className="sm:hidden" />
-              <CardBack size="xs" className="sm:hidden" />
-              <CardBack size="sm" className="hidden sm:block" />
-              <CardBack size="sm" className="hidden sm:block" />
-            </>
-          )
-        ) : null}
-      </div>
-
-      {/* Name + Stack */}
-      <div className="text-center">
-        <span
-          className={cn(
-            'text-[10px] sm:text-xs font-medium truncate max-w-[50px] sm:max-w-[70px] block',
-            isActive ? 'text-gold' : 'text-muted-foreground',
-            hasFolded && 'line-through text-gray-500'
+  // Keep the board in its own row so seats never cover cards, even with eight players.
+  const seats = players.map((player, index) => {
+    const relative = (index - dealerIndex + players.length) % players.length;
+    const headsUp = players.length === 2;
+    const badge = relative === 0 ? (headsUp ? 'D/SB' : 'D')
+      : relative === 1 ? (headsUp ? 'BB' : 'SB') : relative === 2 ? 'BB' : null;
+    const active = !isReplay && index === activePlayerIndex;
+    const show = player.isHuman || isReplay || phase === 'showdown';
+    const action = lastAction(player, handActions, phase);
+    return (
+      <div key={player.id} className={cn(
+        'relative w-[30%] max-w-28 text-center rounded-xl border px-1 py-1.5 sm:p-2 text-xs sm:text-sm',
+        active ? 'border-gold bg-[#10261f]' : 'border-white/15 bg-[#0a201a]',
+        player.hasFolded && 'bg-black/20'
+      )}>
+        {badge && (
+          <span className={cn('absolute -top-2 -left-1 text-[10px] font-bold rounded-md px-1.5 py-px leading-4',
+            relative === 0 ? 'bg-gold text-black' : 'bg-[#d0e6de] text-[#13271f]')}>
+            {badge}
+          </span>
+        )}
+        <div className="flex gap-0.5 justify-center">
+          {player.cards.map((card, i) => show
+            ? <PlayingCard key={i} card={cardToString(card)} size="xs" className="w-[29px] h-9 text-xs sm:w-10 sm:h-12 sm:text-base" />
+            : <CardBack key={i} size="xs" className="w-[29px] h-9 sm:w-10 sm:h-12 border border-white/35 from-[#27594b] to-[#154738]" />
           )}
-        >
-          {player.isHuman ? 'You' : player.name}
-        </span>
-        <div className="text-[8px] sm:text-[10px] text-muted-foreground">
-          ${player.chips}
         </div>
+        <div className={cn('mt-1 font-semibold leading-4 truncate', active ? 'text-gold' : 'text-white', player.hasFolded && 'line-through text-gray-400')}>
+          {player.isHuman ? 'You' : player.name}
+        </div>
+        {!hideStacks && <div className="text-[#c1d3ca] tabular-nums break-all">${player.chips}</div>}
+        {action && <div className="text-gold break-words text-[11px] sm:text-xs font-semibold">{action}</div>}
       </div>
+    );
+  });
+  const bottomSeats = players.length >= 5 ? 3 : 1;
+  const top = bottomSeats === 3 ? seats.slice(2, -1) : seats.slice(1);
+  const bottom = bottomSeats === 3 ? [seats[1], seats[0], seats[players.length - 1]] : [seats[0]];
+
+  return (
+    <div className="w-full max-w-3xl mx-auto space-y-3">
+      {level && (
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span className="text-gold font-medium">Level {level.blindLevel + 1}</span>
+          <span>${level.smallBlind}/${level.bigBlind}</span>
+          {level.ante > 0 && <span>Ante ${level.ante}</span>}
+          {level.handsUntilNextLevel >= 0 &&
+            <span>{level.handsUntilNextLevel === 0 ? 'Blinds rise next hand' : level.handsUntilNextLevel === 1 ? '1 hand until blinds rise' : level.handsUntilNextLevel + ' hands until blinds rise'}</span>}
+          <span>{level.playersRemaining} players</span>
+        </div>
+      )}
+      <div className="rounded-[2rem] sm:rounded-[5rem] border-4 border-[#245844] bg-[#0d3829] px-1.5 py-4 sm:px-10 sm:py-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-evenly gap-y-3 sm:flex-nowrap">{top}</div>
+        <div className="flex flex-col items-center gap-2">
+          <div className="flex gap-1 sm:gap-2" aria-label="Community cards">
+            {communityCards.map(card => (
+              <PlayingCard key={cardToString(card)} card={cardToString(card)} size="xs" className="w-9 h-11 text-sm sm:w-12 sm:h-16 sm:text-lg" />
+            ))}
+            {Array.from({ length: 5 - communityCards.length }, (_, i) => (
+              <div key={i} className="w-9 h-11 sm:w-12 sm:h-16 rounded border border-white/15 bg-black/10" />
+            ))}
+          </div>
+          <div className="text-white tabular-nums text-sm font-semibold">Pot: ${pot}</div>
+        </div>
+        <div className="flex justify-evenly items-start">{bottom}</div>
+      </div>
+      {showTooltips && !isReplay && (
+        <div className="rounded-xl bg-background-secondary border border-border p-3 text-sm space-y-2">
+          <p>Your two cards are private. Combine them with the shared cards in the middle to make the best five-card hand.</p>
+          <button onClick={dismiss} className="btn-secondary w-full">Got it, let&#39;s play</button>
+        </div>
+      )}
     </div>
   );
 }

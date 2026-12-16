@@ -111,7 +111,7 @@ poker-coach/
             ├── stores/
             │   └── gameStore.ts   # Zustand game state machine
             └── pages/
-                ├── Dashboard.tsx      # 2-col grid: hero course, stats, play zone, recent hands, course progress
+                ├── Dashboard.tsx      # Next lesson, course progress, practice table and recent hands
                 ├── ModuleList.tsx
                 ├── ModuleDetail.tsx
                 ├── PracticeSession.tsx
@@ -194,7 +194,7 @@ The server checks cumulative accuracy and preserves earned milestones.
 ## Practice Session Features
 
 - **Hints**: Contextual hints based on question type (hand rankings, positions, pot odds)
-- **Skip**: Skip difficult questions (counts as unanswered, shown yellow in results)
+- **Skip**: Skip difficult questions (counts as unanswered, marked with a dash in results)
 - **Progress Display**: Shows X/Y correct instead of percentage
 
 ## Learning Modules (10-Module Curriculum)
@@ -303,7 +303,7 @@ Examples: First correct answer, 7-day streak, module mastery, etc.
 New users take an initial assessment before accessing modules:
 - Questions sampled from each module to gauge baseline knowledge
 - Sets starting XP and unlocks appropriate modules
-- Can be retaken from settings
+- Retake from Modules or History
 
 ## Key Patterns
 
@@ -321,7 +321,7 @@ New users take an initial assessment before accessing modules:
 - Postflop coaching uses draw detection + board texture (`handAnalysis.ts`) for accurate feedback
 - `poker.ts` ↔ `handAnalysis.ts` have a circular ESM import — works because all calls are runtime
 - Coaching feedback format: `message` = verdict (what you did + right/wrong), `detail` = optimal play
-- Hand summary layout: grade → hand review → result (win/loss at bottom, not top)
+- Hand summaries show the outcome, chips, grade and XP above the decisions.
 - chipDelta uses `handStartChips` snapshot (captured before blinds) — NOT `state.players` at showdown
 - Mobile breakpoints: `sm:` (640px) for game components, `xs` card size on mobile, `sm` on desktop
 - Hand replayer: pure-function `reconstructReplayState()` in `replayEngine.ts` — no store dependency
@@ -329,7 +329,7 @@ New users take an initial assessment before accessing modules:
 - GameTable accepts `isReplay` prop to disable active highlighting and show all cards
 - XP submission converts coaching grade (Good/Okay/Mistake) → letter grade (A/B/C/D/F) via numeric score thresholds — backend expects letter grades
 - HandSummary accepts `isSignedIn` prop to show "Sign in to earn XP" when not authenticated
-- Action labels render as separate absolutely-positioned elements on the felt (fixed 14-unit offset toward table center, normalized direction vector)
+- Keep actions and stacks next to the correct seat.
 - Position badges (D/SB/BB) use absolute positioning at top-left corner of player card (`-top-2 -left-2 z-30`)
 - `describeDrawsForAnalysis()` includes per-draw outs inline; combined total only shown when multiple draws present
 - Analysis text uses `drawContext` as a sentence (`" You had a flush draw (9 outs)."`) — never interpolate it after prepositions like "with"
@@ -338,26 +338,23 @@ New users take an initial assessment before accessing modules:
 - Monte Carlo equity runs in a Web Worker (`equity.worker.ts`) — zero UI jank. `equityEngine.ts` inlines eval logic from `poker.ts` to avoid circular ESM imports in Worker context
 - `useEquity()` hook: single calculation for HandReplayModal. `useStreetEquities()`: batch 4-street calculation for HandSummary
 - Equity is **supplemental** (review contexts only) — does NOT replace the instant heuristic used during live coaching
-- Font convention: DM Sans is the global default. Playfair Display (`font-display tracking-tight`) is applied to ALL page headings (h1) and branding elements (welcome name, hero course title, sign-in logo)
-- Dashboard layout: 3-col grid on `lg` (left 2 cols, right 1 col), single column on mobile. Hero course card uses `felt-bg`. Play zone card matches sidebar Play tab style (`bg-gold/5 border-gold/20`)
-- Sign-in page: `signin-bg` class in index.css provides SVG card-suit tiling pattern. Gold radial glow behind form. Clerk `appearance` prop customizes button, footer, and input styles
+- Use DM Sans for controls and Playfair Display for display headings.
+- AppShell manages the desktop sidebar and mobile More menu. Keep route components free of sidebar offsets.
+- The dashboard recommends a lesson first. Keep the table and learning path available below it.
+- Sign-in uses Brand, CardFan and Clerk appearance settings.
 - Zustand selectors: PlayVsAI uses individual selectors (`useGameStore(s => s.phase)`) not full-store destructuring — prevents unnecessary re-renders
 - React.lazy: PlayVsAI and PracticeSession are lazy-loaded with Suspense (gold spinner fallback)
 - ARIA pattern: all icon-only buttons MUST have `aria-label`; toggle buttons MUST have `aria-pressed`; modals MUST have `role="dialog"`, `aria-modal="true"`, and a focus trap
 - Form inputs MUST have `id`/`htmlFor` label associations and visible focus indicators (`focus:ring-2 focus:ring-gold/50`)
 - Touch targets: all interactive elements MUST be ≥44px on mobile (use `min-w-10 min-h-10` or adequate padding)
 - Design context lives in `.impeccable.md` (detailed) and the Design Context section below (summary)
-- Brand voice: poker-native, confident, not generic SaaS. Error messages use "taking a moment" not "Failed to load". CTAs use poker vernacular ("Deal Me In" not "Start Playing")
-- Loss copy: "Tough hand" (not "You Lost"). Win copy: "Took down a $X pot" (celebratory, not mechanical)
-- GameSetup: sections 4-9 collapse into "Advanced Settings" accordion; visible when expanded OR when Quick Start preset selected. "Deal Me In" is sticky bottom
-- GameHistory hand rows use CSS grid (`grid-cols-[60px_55px_52px_28px_1fr_60px_36px]`) for column alignment
-- Achievements stat strip uses `grid grid-cols-4` with centered stacked stats (icon → value → label)
-- Gold accent is reserved for: primary CTAs, Play nav item, mastery/achievements. Non-Play nav items use white active state
+- Use short labels and a visible retry on recoverable errors.
+- GameSetup shows the active preset and Deal Me In before custom controls on phones.
+- GameHistory pages in both directions. History and Modules share PlacementReview.
+- Achievements filters by category. Equal XP shares a rank on the leaderboard.
 - Keyboard shortcut hints shown as `<kbd>` on ActionBar buttons (hidden on mobile with `hidden sm:inline`)
 - First-hand onboarding tooltips: stored in localStorage via `useOnboarding` hook, dismissed with "Got it, let's play"
-- New user Dashboard: split hero card with "Learn the Basics" (felt-green) and "Hit the Table" (gold) equal paths
-- Delight animations: `animate-xp-pop` on XP badges, `animate-bounce-subtle` on win trophies, `animate-glow-pulse` on Good grades, staggered card deal-in on GameTable, `animate-scale-in` on correct answers
-- Colorblind safety: Check/X icons alongside green/red win/loss text in Recent Hands
+- Pair color with text or symbols for action feedback, grade and outcome.
 
 ## Production Infrastructure
 

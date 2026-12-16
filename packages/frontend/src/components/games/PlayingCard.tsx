@@ -11,15 +11,19 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
   const isRed = isRedSuit(suit);
   const suitSymbol = SUIT_SYMBOLS[suit] || suit;
 
+  const suitName: Record<string, string> = { h: 'hearts', d: 'diamonds', c: 'clubs', s: 'spades' };
+  const rankName: Record<string, string> = { A: 'Ace', K: 'King', Q: 'Queen', J: 'Jack', T: '10' };
+  const label = (rankName[rank] ?? rank) + ' of ' + (suitName[suit] ?? suit);
+
   // xs = tiny inline card for timelines/lists
   if (size === 'xs') {
     return (
-      <span role="img" aria-label={rank + suitSymbol}
+      <span role="img" aria-label={label}
         className={cn(
-          'inline-flex items-center justify-center bg-white rounded px-0.5 py-px',
+          'inline-flex items-center justify-center bg-[#fffaf0] rounded px-0.5 py-px',
           'font-mono font-bold text-[9px] leading-none select-none flex-shrink-0',
           'w-5 h-6',
-          isRed ? 'text-card-red' : 'text-card-black',
+          isRed ? 'text-[#b32d34]' : 'text-[#122321]',
           className
         )}
       >
@@ -35,9 +39,9 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
   };
 
   const textSizes = {
-    sm: 'text-xs',
-    md: 'text-sm',
-    lg: 'text-base',
+    sm: 'text-sm',
+    md: 'text-base',
+    lg: 'text-lg',
   };
 
   const centerSizes = {
@@ -47,11 +51,11 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
   };
 
   return (
-    <div role="img" aria-label={rank + suitSymbol}
+    <div role="img" aria-label={label}
       className={cn(
-        'bg-white rounded-md shadow-card overflow-hidden relative',
+        'bg-[#fffaf0] rounded-md shadow-card overflow-hidden relative',
         'font-mono font-bold select-none flex-shrink-0',
-        isRed ? 'text-card-red' : 'text-card-black',
+        isRed ? 'text-[#b32d34]' : 'text-[#122321]',
         sizeClasses[size],
         className
       )}
@@ -59,7 +63,7 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
       {/* Top left rank and suit */}
       <div className={cn('absolute top-0.5 left-1 leading-tight', textSizes[size])}>
         <div className="leading-none">{rank}</div>
-        <div className="leading-none -mt-0.5">{suitSymbol}</div>
+        {size !== 'sm' && <div className="leading-none -mt-0.5">{suitSymbol}</div>}
       </div>
       {/* Center suit */}
       <div className={cn('absolute inset-0 flex items-center justify-center', centerSizes[size])}>
@@ -68,7 +72,7 @@ export default function PlayingCard({ card, size = 'md', className }: PlayingCar
       {/* Bottom right rank and suit (rotated) */}
       <div className={cn('absolute bottom-0.5 right-1 leading-tight rotate-180', textSizes[size])}>
         <div className="leading-none">{rank}</div>
-        <div className="leading-none -mt-0.5">{suitSymbol}</div>
+        {size !== 'sm' && <div className="leading-none -mt-0.5">{suitSymbol}</div>}
       </div>
     </div>
   );

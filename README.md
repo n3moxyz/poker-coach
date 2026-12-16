@@ -12,7 +12,12 @@ npm ci --prefix packages/frontend
 node tests/demo.mjs
 ```
 
-Open the loopback address printed by the launcher. Use **Skip (I'm a beginner)**, **Start Hand Rankings**, then **Start Practice**. Pick a hand or press its number. Press H for a hint, S to skip, and Enter after feedback. Try **Play** for a coached hand. **History** contains replays.
+Open the loopback address printed by the launcher. Use **Skip (I'm a beginner)**, **Start Hand Rankings**, then **Start Practice**. Pick a hand or press its number. Press H for a hint, S to skip, and Enter after feedback. Try **Play** for a coached hand. On phones, **More** opens History, Achievements and Leaderboard.
+
+- **Learn** opens the modules. Review your placement answers or retake the test at the bottom of the list.
+- **Ranges** keeps a selected hand while you compare positions. Tap the same seat again to clear the filter. Use arrow keys or swipe across the chart.
+- **Play** starts with a three-player practice setup. Select a preset or adjust the blinds before dealing. F folds, C checks or calls, and R opens sizing.
+- **History** keeps saved hands. Open a row and use the arrows or slider to replay it. Use **Older** and **Newer** to browse pages.
 
 The launcher creates a private temporary PostgreSQL cluster, runs the checked-in migrations, and seeds 395 questions. It builds both packages and serves a single synthetic player on port 5187. The demo uses a separate sign-in fixture, local fonts and rule-based coaching. It needs no account, keys, running database service or paid provider. Do not expose this single-player fixture on a network.
 
@@ -36,6 +41,7 @@ The final check uses a fresh cluster and port 5186. Install Google Chrome first.
 - If the demo port is busy, run `node tests/demo.mjs 5191`. Leave existing services alone.
 - If an answer or hand fails to save, choose **Retry** or **Retry save**. The server recognizes that submission. **Start a fresh drill** discards the local draft and keeps committed XP.
 - If storage is disabled, the app can save answers to the server. It cannot resume the draft after you leave.
+- If the placement response disappears, the app checks for a saved result. After a reload, look under the module list before retaking.
 - If the app cannot sync, restore connectivity and use **Retry**. If the normal frontend shows a setup message, use the demo or configure a development Clerk instance.
 - A partial database stops the seeder. Use a new empty local database or restore a verified backup. The seed does not patch existing questions. The API corrects the legacy straight flush in Hand Rankings question 23 when it reads the question. Historical scores stay unchanged. Never reset a shared database to refresh content.
 
