@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2 · 16 December 2026
+
+- Keep saved progress and local drills under the original player ID across the Clerk migration.
+- Check the production session issuer and site before looking up a player.
+
 ## 1.1.1 · 15 December 2026
 
 - Upgrade Vite and its React plugin to remove the remaining development dependency advisories.

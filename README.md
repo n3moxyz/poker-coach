@@ -24,7 +24,7 @@ The launcher creates a private temporary PostgreSQL cluster, runs the checked-in
 npm run build --prefix packages/backend
 npm run build --prefix packages/frontend
 npm run lint --prefix packages/frontend
-node --import ./packages/backend/node_modules/tsx/dist/loader.mjs --test tests/curriculum.test.ts
+node --import ./packages/backend/node_modules/tsx/dist/loader.mjs --test tests/*.test.ts
 node tests/demo.mjs --test
 ```
 
@@ -38,6 +38,8 @@ The final check uses a fresh cluster and port 5186. Install Google Chrome first.
 - If storage is disabled, the app can save answers to the server. It cannot resume the draft after you leave.
 - If the app cannot sync, restore connectivity and use **Retry**. If the normal frontend shows a setup message, use the demo or configure a development Clerk instance.
 - A partial database stops the seeder. Use a new empty local database or restore a verified backup. The seed does not patch existing questions. The API corrects the legacy straight flush in Hand Rankings question 23 when it reads the question. Historical scores stay unchanged. Never reset a shared database to refresh content.
+
+See [Clerk migration and recovery](docs/solutions/clerk-player-identity.md) before changing the sign-in instance.
 
 ## Optional development services
 
