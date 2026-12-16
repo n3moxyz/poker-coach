@@ -1,3 +1,4 @@
+import BackupEmail from '@/components/BackupEmail';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right';
 import ArrowLeft from 'lucide-react/dist/esm/icons/arrow-left';
@@ -347,6 +348,7 @@ function WelcomeScreen({ onStart, onSkip, isSkipping, error, totalQuestions }: W
             {isSkipping ? 'Opening lessons…' : 'Skip (I’m a beginner)'}
           </button>
           <p className="mt-1 text-sm text-muted-foreground">Skip to start with Hand Rankings.</p>
+          <BackupEmail />
         </div>
       </div>
     </main>

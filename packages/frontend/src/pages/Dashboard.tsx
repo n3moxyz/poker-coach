@@ -1,3 +1,4 @@
+import BackupEmail from '@/components/BackupEmail';
 import { Link } from 'react-router-dom';
 import { useUser } from '@clerk/clerk-react';
 import { ArrowRight, Spade } from 'lucide-react';
@@ -42,6 +43,7 @@ export default function Dashboard() {
           {counts.mastered > 0 && ` · ${counts.mastered} of ${counts.total} mastered`}
         </p>
       </header>
+      <BackupEmail />
 
       {lesson && <section className="felt-bg border border-border-light rounded-2xl isolate p-5 sm:p-8 sm:min-h-64 flex items-center">
         <div className="relative z-10 w-full sm:w-3/5">
@@ -101,6 +103,7 @@ export default function Dashboard() {
           </ul>
         </section>
       )}
+      <a href="/privacy.html" className="inline-flex items-center min-h-11 text-sm text-muted-foreground underline underline-offset-4 hover:text-white">Privacy policy</a>
     </div>
   );
 }
